@@ -1,0 +1,677 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.78in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,citecolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+
+\hypersetup{
+  pdftitle={RankGuard: Machine-Checked Bit-Budget Soundness and Depth-Collapse Barriers for Quantized Verifiable and Encrypted Linear Algebra},
+  pdfauthor={Ian W. Smith}
+}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\fnorm}[1]{\left\lVert #1 \right\rVert_F}
+\DeclareRobustCommand{\lean}[1]{\ifmmode\text{\ttfamily #1}\else{\ttfamily #1}\fi}
+\DeclareRobustCommand{\mlean}[1]{\text{\ttfamily #1}}
+\DeclareRobustCommand{\code}[1]{\ifmmode\text{\ttfamily #1}\else{\ttfamily #1}\fi}
+\newcommand{\br}{\allowbreak}
+
+\title{\textbf{RankGuard: Machine-Checked Bit-Budget Soundness and Depth-Collapse Barriers for Quantized Verifiable and Encrypted Linear Algebra}}
+
+\author{
+  Ian W. Smith\\
+  \code{RankGuard Project}\\
+  \small Formalized in Lean 4.37.0 (Mathlib4) $\cdot$ Zero \code{sorry}, Zero Custom Axioms, \code{leanchecker} Replayed
+}
+
+\date{December 18, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Verifiable, multiparty, and homomorphically encrypted neural inference pipelines evaluate fixed-point linear operators $Z \in p^{-b}\Z^{m \times n}$ against committed floating-point targets $Y$ under two simultaneous algebraic distortions: \emph{unbounded} prime-power modular wraparound $p^q G$ ($G \in \Z^{m \times n}$) and continuous rescaling/rounding drift $\fnorm{L} \le \varepsilon$, forming the verification seam $Y = p^{-b} Z_{\mathrm{int}} + p^q G_{\mathrm{int}} + L$. Directly computing matrix rank or singular value decompositions inside a SNARK, MPC, or FHE circuit requires $O(n^3)$ non-linear algebraic operations—prohibitively expensive for $896 \times 896$ to $4096 \times 4096$ Transformer layers. Without an explicit denominator cap $b$ and depth bound on un-bootstrapped compositions, verifiers cannot distinguish a full-rank reference model from a rank-collapsed surrogate whose low-rank structure is concealed behind modular wraparound. We introduce \textbf{RankGuard}, a machine-checked Lean~4.37.0 formalization and open-weight empirical audit suite proving that \emph{purely local $O(mn)$ entrywise bit-width range checks combined with bounded Frobenius quantization drift act as a sound proxy for global $O(n^3)$ operator rank} with zero in-circuit SVD constraints. Combining unimodular Smith Normal Form (SNF) row annihilation over $\Z$ with Hermitian $B^\dagger B$ eigenvalue AM--GM bounds, we prove unconditional rank lower bounds with single-layer leakage ratio $\beta_1 = b/(b+q)$, paired with an explicit constructive rank-$1$ spoof (\lean{underconstrained\_\br scale\_\br rank\_\br spoof}) whenever $b$ is uncapped. Across depth-$M$ sequential (\lean{matProd}) and Kronecker (\lean{kronPow}) compositions without intermediate range-cleaning, we prove an unbounded-$G$-safe two-error expansion whose Frobenius residual is independent of $\fnorm{G_{\mathrm{int}}}$, yielding a sharp \emph{if-and-only-if} depth dichotomy: modular rank soundness holds when $(M-1)b < q$ ($M \le \lceil q/b \rceil$, conservatively $M^* = \lfloor q/b \rfloor$) and collapses to exact rank~$0$ for $q \le (M-1)b$ even at $L=0$ (\lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof}). Auditing $10$ real \code{BF16} layers across \code{Qwen/Qwen2.5-0.5B-Instruct} and \code{HuggingFaceTB/SmolLM2-360M-Instruct}, RankGuard certifies $63.8\%$--$86.7\%$ of $\min(m,n)$ across $32$-bit ZKML, \code{uint64} MPC, and RNS-CKKS rings ($63.8\%$--$75.8\%$ at $q=32$), uncovers a \emph{Goldilocks bit-budget saddle} ($b^* = 10$--$12$ on rectangular GQA/SwiGLU MLPs vs.\ $b^* = 14$--$16$ on square attention projections) that outperforms uniform model-wide scales, and provably rejects low-rank Eckart--Young downgrades.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Privacy-preserving and verifiable neural network execution increasingly evaluates linear layers $x \mapsto Yx$ over discrete algebraic rings rather than exact IEEE~754 floating point. Across zero-knowledge proof-of-weights (ZKML)~\cite{kang2022zkml}, additive secret-sharing multiparty computation (MPC) over $\Z / 2^{64}\Z$~\cite{aby3,cryptflow2}, and approximate homomorphic encryption under residue number system Cheon--Kim--Kim--Song (RNS-CKKS)~\cite{ckks2017,rnsckks2019}, a prover or compute server encodes a floating-point weight matrix $Y \in \C^{m \times n}$ as a fixed-point lattice operator $Z = p^{-b} Z_{\mathrm{int}}$ ($Z_{\mathrm{int}} \in \Z^{m \times n}$, prime $p \ge 2$, scale $b \in \N$). Correctness against $Y$ is audited only up to two fundamentally distinct distortions:
+\begin{enumerate}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Unbounded Modular Wraparound:} Computation modulo $p^q$ ($q \ge 1$) equates $Z$ with $Z + p^q G_{\mathrm{int}}$ for any $G_{\mathrm{int}} \in \Z^{m \times n}$. In soundness analysis against a dishonest prover or adversarial wraparound, \emph{no a priori bound holds on $\fnorm{G_{\mathrm{int}}}$}.
+  \item \textbf{Continuous Rescaling Drift:} Fixed-point rounding, \code{BF16}/\code{FP16} quantization, and CKKS rescaling introduce an additive continuous perturbation $L \in \C^{m \times n}$ bounded in Frobenius norm by $\fnorm{L} \le \varepsilon$.
+\end{enumerate}
+
+Combining both imperfections yields the canonical \emph{two-error verification seam}:
+\begin{equation}\label{eq:seam}
+  Y = p^{-b} Z_{\mathrm{int}} + p^q G_{\mathrm{int}} + L, \qquad \fnorm{L} \le \varepsilon.
+\end{equation}
+Even when $\varepsilon \ll 1$, modular wraparound creates a serious structural vulnerability: computing matrix rank or SVD directly inside a SNARK, MPC, or FHE circuit requires $O(n^3)$ non-linear algebraic operations—prohibitively expensive for $896 \times 896$ to $4096 \times 4096$ Transformer layers. Can a cheating prover exploit this cost barrier to replace an expensive, full-rank Transformer operator $Y$ with a cheap rank-$r$ approximation $Z$ ($\operatorname{rank}(Z) \ll \operatorname{rank}(Y)$)—modeling unauthorized low-rank model compression, cheap SVD truncation, or a low-rank backdoor—while still satisfying~\eqref{eq:seam} by hiding the discrepancy inside $p^q G_{\mathrm{int}}$? More fundamentally, can \emph{purely local $O(mn)$ entrywise bit-width range checks} paired with bounded Frobenius quantization drift serve as a mathematically sound proxy for global $O(n^3)$ operator rank, and how does that guarantee degrade across $M$ composed linear layers without intermediate range-cleaning or CKKS bootstrapping?
+
+\paragraph{Contributions.} We answer both questions quantitatively and formally in a standalone Lean~4.37.0 formalization (\code{RankGuard}) paired with a pure-NumPy \code{.safetensors} empirical auditor and compiler integration utilities:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Standalone PID SNF \& Adelic Valuation Core (\S\ref{sec:threat}):} \code{RankGuard/SNFValuation.lean} formalizes Smith Normal Form certificates (\lean{SNFCertificate}), $p$-adic Bruhat--Tits valuation deficits (\lean{adelic\_\br matrix\_\br product\_\br inequality}), unimodular row annihilation over $\Z$ (\lean{int\_\br matrix\_\br unimodular\_\br annihilate\_\br rows}), polymorphic Frobenius geometry (\lean{frobNorm}), and Hermitian $B^\dagger B$ spectral AM--GM determinant bounds (\lean{norm\_\br det\_\br le\_\br frob\_\br div\_\br sqrt\_\br pow}).
+  \item \textbf{Single-Layer Soundness ($O(mn) \to O(n^3)$ Proxy) \& Spoofing Completeness (\S\ref{sec:single}):} \code{RankGuard/SingleLayerSoundness.lean} proves that $O(mn)$ entrywise precision caps ($Z \in p^{-b}\Z^{m\times n}$) force unconditional global rank floors on invertible square operators (\lean{certified\_\br rank\_\br floor\_\br single\_\br layer}) and rectangular singular subspaces (\lean{certified\_\br rank\_\br floor\_\br rectangular}) with zero in-circuit SVD constraints, showing modular leakage equals $\beta_1 = b/(b+q)$ independently of $\fnorm{G_{\mathrm{int}}}$. Conversely, \lean{underconstrained\_\br scale\_\br rank\_\br spoof} and \lean{unbounded\_\br precision\_\br rank\_\br collapse} construct explicit rank-$1$ spoofs matching $I_d$ whenever $b$ is uncapped.
+  \item \textbf{Tight Depth-$M$ Composition Dichotomy (\S\ref{sec:depth}):} \code{RankGuard/DepthDegradation.lean} proves unbounded-$G$-safe two-error expansions for sequential products (\lean{matmul\_\br two\_\br error\_\br expansion}) and Kronecker tensor powers (\lean{kronecker\_\br two\_\br error\_\br expansion}), establishing bit-budget conservation $Mb + q_{\mathrm{eff}}(M) = b + q$ and linear leakage $\beta_M = Mb/(b+q)$. We prove the exact \emph{iff} threshold $(M-1)b < q$ ($M \le \lceil q/b \rceil$, conservatively $M^* = \lfloor q/b \rfloor$) vs.\ $q \le (M-1)b$, where \lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof} produces noiseless ($L=0$) spoofs of $I_d$ whose $Z$-product collapses to rank~$0$.
+  \item \textbf{10-Layer Open-Weight Audit, Geometry-Aware Goldilocks Saddle, \& Compiler Tooling (\S\ref{sec:empirical}):} Auditing $10$ \code{BF16} layers across \code{Qwen/Qwen2.5-0.5B-Instruct} and \code{HuggingFaceTB/SmolLM2-360M-Instruct}, RankGuard certifies $63.8\%$--$86.7\%$ of $\min(m,n)$ across $32$-bit ZKML, \code{uint64} MPC, and RNS-CKKS rings without in-circuit SVD. Crucially, optimal scale selection depends on operator spectral geometry ($b^* = 10$--$12$ on rectangular GQA/SwiGLU MLPs vs.\ $b^* = 14$--$16$ on square attention projections at $q = 32$), outperforming uniform model-wide scales. We package this in two production tools: \code{examples/zkml\_layer\_policy.py} (per-layer SLA policy synthesis) and \code{examples/fhe\_circuit\_linter.py} (mixed-scale depth-barrier linting).
+\end{itemize}
+
+\section{Threat Model and Lean 4 Specification}
+\label{sec:threat}
+
+\subsection{Formal Two-Error Check Structure}
+All norms and matrix ranks are defined over $\C$ so singular values, Hermitian diagonalization, and complex rank bounds behave uniformly, while integer lattices embed via \code{Int.castRingHom} $\C$. In \code{RankGuard/SingleLayerSoundness.lean}, acceptance of fixed-point matrix $Z = p^{-b} Z_{\mathrm{int}}$ against target $Y \in \C^{m \times n}$ is formalized by the structure \lean{QuantizedModularCheck}:
+
+\begin{definition}[Lean 4: \lean{QuantizedModularCheck}]
+For dimensions $m, n \in \N$, target $Y : \mathrm{Matrix}\,(\mathrm{Fin}\,m)\,(\mathrm{Fin}\,n)\,\C$, base $p \in \N$, scale exponent $b \in \N$, modulus exponent $q \in \N$, and Frobenius ceiling $\varepsilon \in \R$, an inhabitant \code{chk} of $\lean{QuantizedModularCheck}\,Y\,p\,b\,q\,\varepsilon$ bundles \code{hp : Nat.Prime p}, \code{hq : 0 < q}, integer witness matrices $\code{Z\_int}, \code{G\_int} : \mathrm{Matrix}\,(\mathrm{Fin}\,m)\,(\mathrm{Fin}\,n)\,\Z$, continuous error $\code{L} : \mathrm{Matrix}\,(\mathrm{Fin}\,m)\,(\mathrm{Fin}\,n)\,\C$ with $\code{hL} : \lean{frobNorm}\,\code{L} \le \varepsilon$, and identity \code{hdecomp}:
+\[
+  Y = p^{-(b:\Z)} \cdot \mathrm{map}(\code{Z\_int}) + p^{(q:\N)} \cdot \mathrm{map}(\code{G\_int}) + \code{L}.
+\]
+\end{definition}
+
+Projection accessors \lean{QuantizedModularCheck.Z} and \lean{QuantizedModularCheck.G} extract $Z = p^{-b} Z_{\mathrm{int}}$ and $G = p^q G_{\mathrm{int}}$. Crucially, the verifier fixes public parameters $(Y, p, b, q, \varepsilon)$, whereas untrusted witnesses $(\code{Z\_int}, \code{G\_int})$ have \emph{no} norm upper bound: soundness must hold even if $\fnorm{\code{G\_int}} \gg p^q$.
+
+\begin{table}[t]
+\centering
+\caption{One-to-one mapping between mathematical objects and exact Lean~4.37.0 declarations in \code{RankGuard/}.}
+\label{tab:lean_map}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Concept / Theorem & Lean~4 Identifier \\
+\midrule
+Rectangular SNF matrix & \lean{snfDiag} \\
+Unimodular SNF witness & \lean{SNFCertificate} \\
+$p$-adic valuation $v_p(d_i)$ & \lean{snfValuation} \\
+Valuation spread & \lean{bruhatTitsSpan} \\
+Local prime rank deficit & \lean{localDeficit} \\
+Adelic product inequality & \lean{adelic\_\br matrix\_\br product\_\br inequality} \\
+Polymorphic Frobenius norm & \lean{frobNorm} \\
+Mul.\ submultiplicativity & \lean{frobNorm\_\br mul\_\br le} \\
+Kronecker Frobenius isometry & \lean{frobNorm\_\br kronecker\_\br eq} \\
+Reindexing isometry & \lean{frobNorm\_\br reindex\_\br eq} \\
+Submatrix norm bound & \lean{frobNorm\_\br submatrix\_\br le} \\
+PID row annihilation & \lean{int\_\br matrix\_\br unimodular\_\br annihilate\_\br rows} \\
+Invertibility from $\fnorm{M}<1$ & \lean{one\_\br sub\_\br det\_\br ne\_\br zero\_\br of\_\br frob\_\br lt\_\br one} \\
+Perturbation invertibility & \lean{det\_\br sub\_\br ne\_\br zero\_\br of\_\br inv\_\br mul\_\br frob\_\br lt\_\br one} \\
+Hermitian AM--GM $|\det B|$ & \lean{norm\_\br det\_\br le\_\br frob\_\br div\_\br sqrt\_\br pow} \\
+Two-error check structure & \lean{QuantizedModularCheck} \\
+Normalized candidate $Z$ & \lean{QuantizedModularCheck.Z} \\
+Wraparound term $G$ & \lean{QuantizedModularCheck.G} \\
+Single-layer leakage $\beta_1$ & \lean{stabilityExponent} \\
+Analytic rank floor & \lean{certifiedRankFloor} \\
+Square rank floor & \lean{certified\_\br rank\_\br floor\_\br single\_\br layer} \\
+Identity rank floor & \lean{certified\_\br rank\_\br floor\_\br identity} \\
+Rectangular rank floor & \lean{certified\_\br rank\_\br floor\_\br rectangular} \\
+Rank-$1$ uncapped spoof & \lean{underconstrained\_\br scale\_\br rank\_\br spoof} \\
+Real $2\times 2$ collapse & \lean{unbounded\_\br precision\_\br rank\_\br collapse} \\
+Sequential product $\prod Y_i$ & \lean{matProd} \\
+Kronecker power $A^{\otimes M}$ & \lean{kronPow} \\
+Effective modulus $q_{\mathrm{eff}}(M)$ & \lean{depthEffectiveQ} \\
+Depth-$M$ leakage $\beta_M$ & \lean{depthStabilityExponent} \\
+Bit-budget conservation & \lean{stabilityExponent\_\br depth\_\br eq} \\
+$M$-layer matmul expansion & \lean{matmul\_\br two\_\br error\_\br expansion} \\
+$M$-layer matmul floor & \lean{depth\_\br M\_\br matmul\_\br certified\_\br rank\_\br floor} \\
+$M$-layer Kronecker exp. & \lean{kronecker\_\br two\_\br error\_\br expansion} \\
+$M$-layer Kronecker floor & \lean{depth\_\br M\_\br kronecker\_\br certified\_\br rank\_\br floor} \\
+Cross-term non-integrality & \lean{critical\_\br depth\_\br collapse\_\br witness} \\
+Noiseless rank-$0$ spoof & \lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Adelic SNF Valuation Geometry and Frobenius Algebra}
+Table~\ref{tab:lean_map} aligns every construct in this paper with its verified declaration in \code{RankGuard/}. \code{RankGuard/SNFValuation.lean} builds two complementary tools without importing any external Lean repository beyond Mathlib4~\cite{mathlib2020}:
+
+First, \lean{SNFCertificate} packages a rectangular unimodular factorization $P M Q = \lean{snfDiag}\,d$ over $\Z$ ($P \in \mathrm{GL}_m(\Z)$, $Q \in \mathrm{GL}_n(\Z)$, $d_0 \mid \dots \mid d_{r-1}$). For any prime $p$ dividing $\lean{snfProduct}\,d = \prod_i d_i$ (the finite set \lean{activePrimes}), \lean{snfValuation} records $v_p(d_i)$, \lean{bruhatTitsSpan} records $v_p(d_{r-1}) - v_p(d_0)$, and \lean{localDeficit} measures the spectral rank gap $\delta_p(M) = \log_2 r - \log_2(\sum_{i=0}^{r-1} p^{-v_p(d_i)}) \ge 0$. Using Cauchy--Schwarz and Hadamard's determinant inequality on integer $r\times r$ minors, \lean{adelic\_\br matrix\_\br product\_\br inequality} proves that for any integer factorization $M = U V$ with left/right sizes $m \times r$ and $r \times n$,
+{\small
+\begin{align*}
+  \frac{\mlean{frobeniusNormSq}\,U \cdot \mlean{frobeniusNormSq}\,V}{r^2}
+  &\ge \left(\frac{\mlean{snfProduct}\,d}{r}\right)^{2/r}, \\
+  \sum_{p \in S} \delta_p(M) &\ge 0,
+\end{align*}
+}
+with strict positivity (\lean{localDeficit\_\br pos\_\br of\_\br bruhatTitsSpan\_\br pos}) whenever $\lean{bruhatTitsSpan}\,d\,p > 0$.
+
+Second, \lean{frobNorm} is defined polymorphically over finite index types $[\mathrm{Fintype}\,\iota]\,[\mathrm{Fintype}\,\kappa]$ as $\fnorm{A} = \sqrt{\sum_{i,j}\norm{A_{ij}}^2}$. This lets \lean{frobNorm\_\br reindex\_\br eq}, \lean{frobNorm\_\br kronecker\_\br eq}, \lean{frobNorm\_\br mul\_\br le}, and \lean{frobNorm\_\br submatrix\_\br le} interoperate seamlessly across standard matrices, submatrices, product indices $\mathrm{Fin}\,m_1 \times \mathrm{Fin}\,m_2$, and flattened Kronecker spaces $\mathrm{Fin}\,(d^M)$. Most critically for modular rank bounds, PID module structure on $\Z^d$ provides unimodular row annihilation:
+
+\begin{lemma}[Lean 4: \lean{int\_\br matrix\_\br unimodular\_\br annihilate\_\br rows}]
+\label{lem:annihilate}
+Given $A_{\mathrm{int}} \in \Z^{d \times d}$ with complex rank $r = \operatorname{rank}(A_{\mathrm{int}} \otimes_\Z \C)$, there exist integer matrices $P, P_{\mathrm{inv}} \in \Z^{d \times d}$ satisfying $P P_{\mathrm{inv}} = I_d$ and a row subset $Z_{\mathrm{rows}} \subseteq \mathrm{Fin}\,d$ of size $|Z_{\mathrm{rows}}| = d - r$ such that $(P A_{\mathrm{int}})_{ij} = 0$ for all $i \in Z_{\mathrm{rows}}$ and $j \in \mathrm{Fin}\,d$.
+\end{lemma}
+
+\begin{proof}[Proof structure in Lean 4]
+Map $A_{\mathrm{int}}^\top$ over $\Q$ to pick a maximal linearly independent subset $U \subseteq \mathrm{Fin}\,d$ of $|U| = r$ rows in $\Z^d$ generating a full-rank rational row space, construct a rational right inverse $R_\Q$ on $U$, and apply Mathlib's PID basis / Smith structure over $\Z$ to the kernel/image submodule inside $\Z^d$ (`Module.Free`, `Submodule.IsFree`). This produces $P \in \mathrm{GL}_d(\Z)$ whose complementary $d - r$ coordinates vanish identically on every column of $A_{\mathrm{int}}$. Casting $P$ and $P_{\mathrm{inv}}$ via \code{Int.castRingHom} $\C$ preserves $P_\C P_{\mathrm{inv},\C} = I_d$, forcing $\det P_\C \ne 0$ and $|\det P_\C| = 1$.
+\end{proof}
+
+\section{Single-Layer Soundness vs.\ Scale Spoofing}
+\label{sec:single}
+
+\subsection{Perturbation Invertibility and Spectral AM--GM Bound}
+To analyze $Y - L = Z + p^q G$, we first exclude singular perturbations of $Y$. Lemma~\lean{one\_\br sub\_\br det\_\br ne\_\br zero\_\br of\_\br frob\_\br lt\_\br one} proves $\fnorm{M} < 1 \implies \det(I_d - M) \ne 0$: if $v \in \ker(I_d - M)$ were nonzero, $v_i = \sum_j M_{ij} v_j$ implies by Cauchy--Schwarz
+\begin{align*}
+  \sum_{i=0}^{d-1} |v_i|^2
+  &\le \sum_{i=0}^{d-1} \Bigl(\sum_{j=0}^{d-1} |M_{ij}|^2\Bigr)\!\Bigl(\sum_{j=0}^{d-1} |v_j|^2\Bigr) \\
+  &= \fnorm{M}^2 \sum_{j=0}^{d-1} |v_j|^2,
+\end{align*}
+contradicting $\fnorm{M}^2 < 1$. Multiplying $Y - L$ on the left by left inverse $Y_{\mathrm{inv}}$ ($Y_{\mathrm{inv}} Y = I_d$) yields Lemma~\lean{det\_\br sub\_\br ne\_\br zero\_\br of\_\br inv\_\br mul\_\br frob\_\br lt\_\br one}:
+\[
+  \fnorm{Y_{\mathrm{inv}} L} < 1 \implies \det\bigl(Y_{\mathrm{inv}}(Y - L)\bigr) = \det(I_d - Y_{\mathrm{inv}} L) \ne 0,
+\]
+and therefore $\det(Y - L) \ne 0$. Next, we bound $|\det(Y - L)|$ from above in terms of $\fnorm{Y} + \varepsilon$:
+
+\begin{lemma}[Lean 4: \lean{norm\_\br det\_\br le\_\br frob\_\br div\_\br sqrt\_\br pow}]
+\label{lem:amgm}
+For all $d > 0$ and $B \in \C^{d \times d}$,
+\begin{equation}
+  \norm{\det B} \le \left(\frac{\fnorm{B}}{\sqrt{d}}\right)^d.
+\end{equation}
+\end{lemma}
+
+\begin{proof}[Proof structure in Lean 4]
+Set $H = B^\dagger B$, which is Hermitian positive semidefinite (\code{Matrix.IsHermitian.posSemidef}). By the spectral theorem (\code{Matrix.IsHermitian.spectral\_theorem}), $H$ admits real eigenvalues $\lambda_0, \dots, \lambda_{d-1} \ge 0$ satisfying $\prod_{i=0}^{d-1} \lambda_i = \det H = \norm{\det B}^2$ and $\sum_{i=0}^{d-1} \lambda_i = \operatorname{tr}(B^\dagger B) = \fnorm{B}^2$. Mathlib's weighted AM--GM inequality (\code{Real.geom\_mean\_le\_arith\_mean\_weighted}) with weights $w_i = 1/d$ gives
+\[
+  \left(\norm{\det B}^2\right)^{1/d} = \left(\prod_{i=0}^{d-1} \lambda_i\right)^{1/d} \le \frac{1}{d}\sum_{i=0}^{d-1} \lambda_i = \frac{\fnorm{B}^2}{d}.
+\]
+Raising both sides to power $d$ and taking square roots concludes $\norm{\det B} \le (\fnorm{B}/\sqrt{d})^d$.
+\end{proof}
+
+\subsection{Single-Layer Certified Rank Floor}
+Let $r = \operatorname{rank}(Z) = \operatorname{rank}(\code{Z\_int}) \le d$. By Lemma~\ref{lem:annihilate}, obtain unimodular $P, P_{\mathrm{inv}} \in \Z^{d \times d}$ ($P P_{\mathrm{inv}} = I_d$) and $|Z_{\mathrm{rows}}| = d - r$ annihilating $(P\,\code{Z\_int})_{ij} = 0$ on $i \in Z_{\mathrm{rows}}$. Left-multiplying $Y - L = p^{-b}\,\code{Z\_int} + p^q\,\code{G\_int}$ by $P$ yields two row regimes:
+{\small
+\[
+  (P(Y - L))_{ij} = \begin{cases}
+    p^q (P\,\code{G\_int})_{ij}, & i \in Z_{\mathrm{rows}}, \\
+    p^{-b}(P\,\code{Z\_int})_{ij} + p^q (P\,\code{G\_int})_{ij}, & i \notin Z_{\mathrm{rows}}.
+  \end{cases}
+\]
+}
+Define diagonal rescaling vector $s_i = p^{-q}$ for $i \in Z_{\mathrm{rows}}$ and $s_i = p^b$ for $i \notin Z_{\mathrm{rows}}$. Left-multiplying $P(Y - L)$ by $\mathrm{diag}(s)$ produces an \emph{exact integer matrix} $W_{\mathrm{int}} \in \Z^{d \times d}$:
+\[
+  (W_{\mathrm{int}})_{ij} = \begin{cases}
+    (P\,\code{G\_int})_{ij}, & i \in Z_{\mathrm{rows}}, \\
+    p^{b+q}(P\,\code{G\_int})_{ij} + (P\,\code{Z\_int})_{ij}, & i \notin Z_{\mathrm{rows}}.
+  \end{cases}
+\]
+Because $Y - L$, $P$, and $\mathrm{diag}(s)$ are all invertible over $\C$, $\det W_{\mathrm{int}} \in \Z \setminus \{0\}$, so $|\det W_{\mathrm{int}}| \ge 1$. Moreover, $\det(\mathrm{diag}(s)) = p^{b r - q(d - r)} = p^{(b+q)r - qd}$ and $|\det P| = 1$. Combining with Lemma~\ref{lem:amgm} and $\fnorm{Y - L} \le \fnorm{Y} + \varepsilon$ yields the core bit-budget inequality:
+\begin{equation}\label{eq:key_ineq}
+  1 \le p^{(b+q)r - qd} \norm{\det(Y - L)} \le p^{(b+q)r - qd} \left(\frac{\fnorm{Y} + \varepsilon}{\sqrt{d}}\right)^d.
+\end{equation}
+Notice that $\code{G\_int}$—no matter how astronomical $\fnorm{\code{G\_int}}$ may be—has vanished completely from~\eqref{eq:key_ineq}! Taking base-$2$ logarithms and dividing by $(b+q)\log_2 p > 0$ proves Theorem~\ref{thm:single}:
+
+\begin{theorem}[Lean 4: \lean{certified\_\br rank\_\br floor\_\br single\_\br layer}]
+\label{thm:single}
+For $d > 0$, $Y, Y_{\mathrm{inv}} \in \C^{d \times d}$ with $Y_{\mathrm{inv}} Y = I_d$, and $\code{chk} : \lean{QuantizedModularCheck}\,Y\,p\,b\,q\,\varepsilon$ satisfying $\fnorm{Y_{\mathrm{inv}}\,\code{L}} < 1$,
+\begin{equation}\label{eq:single_floor}
+  \mlean{certifiedRankFloor}\,d\,p\,b\,q\,\fnorm{Y}\,\varepsilon \le \operatorname{rank}(\code{chk.Z}),
+\end{equation}
+where $\beta_1 := \mlean{stabilityExponent}\,b\,q = \frac{b}{b+q}$ and
+\begin{multline*}
+  \mlean{certifiedRankFloor}\,d\,p\,b\,q\,\nu\,\varepsilon \\
+  := \left(1 - \beta_1\right) d - \frac{d}{(b+q)\log_2 p}\log_2\!\left(\frac{\nu + \varepsilon}{\sqrt{d}}\right).
+\end{multline*}
+\end{theorem}
+
+Specializing to $Y = Y_{\mathrm{inv}} = I_d$ ($\fnorm{I_d} = \sqrt{d}$) for any $\varepsilon < 1$ gives \lean{certified\_\br rank\_\br floor\_\br identity}:
+\[
+  (1 - \beta_1)d - \frac{d}{(b+q)\log_2 p}\log_2\!\left(1 + \frac{\varepsilon}{\sqrt{d}}\right) \le \operatorname{rank}(\code{chk.Z}).
+\]
+
+\paragraph{Rectangular Operators and SVD Prefix Selection.}
+Real attention key/value and MLP matrices are rectangular ($m \ne n$). Theorem~\lean{certified\_\br rank\_\br floor\_\br rectangular} restricts $\code{chk}$ to any $d \times d$ submatrix $Y_{\mathrm{sub}} = Y.\mathrm{submatrix}\,\rho\,\gamma$ ($\rho : \mathrm{Fin}\,d \hookrightarrow \mathrm{Fin}\,m$, $\gamma : \mathrm{Fin}\,d \hookrightarrow \mathrm{Fin}\,n$) admitting $Y_{\mathrm{inv}} Y_{\mathrm{sub}} = I_d$ and $\fnorm{Y_{\mathrm{inv}}}\varepsilon < 1$. By \lean{frobNorm\_\br submatrix\_\br le}, $\fnorm{L_{\mathrm{sub}}} \le \fnorm{L} \le \varepsilon$, and left/right indicator matrices give $\operatorname{rank}(Z_{\mathrm{sub}}) \le \operatorname{rank}(Z)$, proving
+\[
+  \mlean{certifiedRankFloor}\,d\,p\,b\,q\,\fnorm{Y_{\mathrm{sub}}}\,\varepsilon \le \operatorname{rank}(\code{chk.Z}).
+\]
+For empirical auditing of real weight matrices with singular values $\sigma_1 \ge \dots \ge \sigma_{\min(m,n)}$, projecting orthogonally onto any $d$-dimensional leading singular subspace where $\sigma_d > \varepsilon$ satisfies $\sigma_{\min}(Y_{\mathrm{sub}} - L_{\mathrm{sub}}) \ge \sigma_d - \fnorm{L} > 0$ and $\fnorm{Y_{\mathrm{sub}}} = \sqrt{\sum_{i=1}^d \sigma_i^2}$. Sweeping $d \in \{1,\dots,\min(m,n)\}$ with $\sigma_d > \varepsilon$ selects the optimal subspace $d^*$ maximizing $\lceil \lean{certifiedRankFloor}\,d^*\,p\,b\,q\,\sqrt{\sum_{i=1}^{d^*}\sigma_i^2}\,\varepsilon \rceil$.
+
+\subsection{Necessity of Capping $b$: Constructive Rank-$1$ Spoofing}
+Theorem~\ref{thm:single} degrades smoothly as $\beta_1 = b/(b+q) \to 1$. Theorem~\lean{underconstrained\_\br scale\_\br rank\_\br spoof} proves constructively that if the verifier omits an explicit cap on $b$, rank soundness fails catastrophically for \emph{every} $d \ge 2$ and $\varepsilon > 0$:
+
+\begin{theorem}[Lean 4: \lean{underconstrained\_\br scale\_\br rank\_\br spoof}]
+\label{thm:spoof}
+For any $d \ge 2$, prime $p \ge 2$, modulus $q \ge 1$, and error tolerance $\varepsilon > 0$, let $m > d/\varepsilon$ be an integer, $k = \max(q, m)$, and $b = (d-1)k$. Then there exists an explicit inhabitant $\code{chk} : \lean{QuantizedModularCheck}\,I_d\,p\,b\,q\,\varepsilon$ whose quantized operator has exact rank $\operatorname{rank}(\code{chk.Z}) = 1$.
+\end{theorem}
+
+\begin{proof}[Construction in Lean 4]
+Set $(\code{Z\_int})_{ij} = p^{b + k(j-i)}$ for $i \le j$ and $p^{b - k(i-j)}$ for $j < i$. Multiplying by $p^{-b}$ yields the exact outer product $Z_{ij} = p^{-ki} p^{kj}$ of rank~$\le 1$ (and $\ge 1$ via its $(0,0)$ entry $Z_{00} = 1$). On $i = j$, $Z_{ii} = 1$ matches $I_d$ exactly. For $i < j$, $k(j - i) \ge k \ge q$, so setting $(\code{G\_int})_{ij} = -p^{k(j-i)-q}$ makes $Z_{ij} + p^q G_{ij} = 0$. For $j < i$, $L_{ij} = -p^{-k(i-j)}$ cancels $Z_{ij}$ while $\fnorm{L} \le \sqrt{d^2 p^{-2k}} = d p^{-k} < d / m < \varepsilon$.
+\end{proof}
+
+Running \code{rankguard\_cli.py --demo-table} on $I_3$ ($p=2, q=8, \varepsilon=0.01$) produces an exact rational witness with $b_{\mathrm{spoof}} = 20$, $\operatorname{rank}(Z_{\mathrm{spoof}}) = 1$, and $\fnorm{L} = 1.381 \times 10^{-3} \le 0.01$. Dropping fixed-point integrality altogether ($b \to \infty$) triggers \lean{unbounded\_\br precision\_\br rank\_\br collapse}: in dimension $2 \times 2$, $Z = \left(\begin{smallmatrix} 1 & M p^q \\ (M p^q)^{-1} & 1 \end{smallmatrix}\right)$ and $G_{\mathrm{int}} = \left(\begin{smallmatrix} 0 & -M \\ 0 & 0 \end{smallmatrix}\right)$ with $M > 1/\varepsilon$ approximate $I_2$ within $\fnorm{L} = (M p^q)^{-1} < \varepsilon$ at exact rank~$1$.
+
+\section{The Tight Depth-$M$ Composition Dichotomy}
+\label{sec:depth}
+
+Deep verifiable/encrypted inference multiplies $M$ layers sequentially (\lean{matProd}) or via $M$-fold Kronecker powers (\lean{kronPow}) without running expensive bit-decomposition, range checks, or CKKS bootstrapping between layers. We formalize the exact rank law governing un-cleaned depth-$M$ compositions.
+
+\subsection{Unbounded-$G$-Safe Two-Error Multiplication Laws}
+A direct expansion of $\prod_{i=0}^{M-1} (Z_i + p^q G_i + L_i)$ mixes wraparound $p^q G_i$ with continuous drift $L_j$, creating terms $p^q G_i L_j$ proportional to $\fnorm{G_i}$ (which is unbounded). Lemmas \code{matmul\_combine} and \code{kronecker\_combine} eliminate this hazard by regrouping $Y_i - L_i = Z_i + p^q G_i$ \emph{before} expanding:
+\[
+  Y_1 Y_2 = (Y_1 - L_1)(Y_2 - L_2) + \underbrace{L_1 Y_2 + (Y_1 - L_1) L_2}_{L_{\mathrm{out}}}.
+\]
+Applying \lean{frobNorm\_\br sub\_\br le}, \lean{frobNorm\_\br add\_\br le}, and \lean{frobNorm\_\br mul\_\br le} (or \lean{frobNorm\_\br kronecker\_\br eq}) bounds $\fnorm{L_{\mathrm{out}}} \le (\fnorm{Y_1} + \varepsilon_1)(\fnorm{Y_2} + \varepsilon_2) - \fnorm{Y_1}\fnorm{Y_2}$ without ever touching $G_1$ or $G_2$. Meanwhile, expanding $(Z_1 + p^q G_1)(Z_2 + p^q G_2)$ keeps all three cross-terms integral modulo $p^{q_{\mathrm{out}}}$ whenever $q_{\mathrm{out}} + b_2 \le q_1$ and $q_{\mathrm{out}} + b_1 \le q_2$:
+{\small
+\begin{align*}
+  p^{q_1} G_1 Z_2 + p^{q_2} Z_1 G_2 &+ p^{q_1 + q_2} G_1 G_2 \\
+  = p^{q_{\mathrm{out}}} \Bigl( &p^{q_1 - (q_{\mathrm{out}}+b_2)} G_{1,\mathrm{int}} Z_{2,\mathrm{int}} \\
+  &+ p^{q_2 - (q_{\mathrm{out}}+b_1)} Z_{1,\mathrm{int}} G_{2,\mathrm{int}} \\
+  &+ p^{q_1 + q_2 - q_{\mathrm{out}}} G_{1,\mathrm{int}} G_{2,\mathrm{int}} \Bigr).
+\end{align*}
+}
+For tensor powers, \lean{kronPow} is indexed directly on $\mathrm{Fin}\,(d^M) \times \mathrm{Fin}\,(d^M)$ via right-associated $\mathrm{Matrix.kroneckerMap}\,(\cdot * \cdot)\,(\lean{kronPow}\,A\,m)\,A$ reindexed through \code{finProdFinEquiv}, which matches Lean's definitional reduction $d^{m+1} = d^m \cdot d$ without transport casts. Using \lean{frobNorm\_\br reindex\_\br eq} and \lean{frobNorm\_\br kronecker\_\br eq}, Lemmas~\lean{frobNorm\_\br kronPow\_\br le} and~\lean{frobNorm\_\br kronPow\_\br eq} prove exact tensor-power Frobenius multiplicativity $\fnorm{\lean{kronPow}\,A\,M} = \fnorm{A}^M$ for all $M \ge 1$. Inducting on depth $M$ loses $b$ modulus bits per multiplication, leaving \lean{depthEffectiveQ} $q_{\mathrm{eff}}(M) := q - (M-1)b$. Whenever $(M-1)b < q$, we have $q_{\mathrm{eff}}(M) \ge 1$, giving two general expansion theorems:
+
+\begin{theorem}[Lean 4: \lean{matmul\_\br two\_\br error\_\br expansion}]
+\label{thm:matmul_exp}
+For $M \ge 1$ with $(M-1)b < q$ and layers $\code{chk}_i : \lean{QuantizedModularCheck}\,Y_i\,p\,b\,q\,\varepsilon_i$ ($\varepsilon_i \ge 0$), there exists $\code{out} : \lean{QuantizedModularCheck}\,(\lean{matProd}\,M\,Y)\,p\,(Mb)\,(q - (M-1)b)\,\widetilde{\varepsilon}_M$, where
+\[
+  \widetilde{\varepsilon}_M := \prod_{i=0}^{M-1}(\fnorm{Y_i} + \varepsilon_i) - \prod_{i=0}^{M-1}\fnorm{Y_i},
+\]
+such that $\code{out.Z} = \lean{matProd}\,M\,(\lambda i \mapsto (\code{chk}_i).\lean{Z})$.
+\end{theorem}
+
+\begin{theorem}[Lean 4: \lean{kronecker\_\br two\_\br error\_\br expansion}]
+\label{thm:kron_exp}
+For $M \ge 1$ with $(M-1)b < q$ and $\code{chk} : \lean{QuantizedModularCheck}\,Y\,p\,b\,q\,\varepsilon$ ($\varepsilon \ge 0$), there exists $\code{out} : \lean{QuantizedModularCheck}\,(\lean{kronPow}\,Y\,M)\,p\,(Mb)\,(q - (M-1)b)\,((\fnorm{Y}+\varepsilon)^M - \fnorm{Y}^M)$ satisfying $\code{out.Z} = \lean{kronPow}\,(\code{chk.Z})\,M$.
+\end{theorem}
+
+\subsection{Bit-Budget Conservation and Depth Degradation}
+When $(M-1)b < q$, Lemma~\lean{stabilityExponent\_\br depth\_\br eq} proves exact conservation of total cleared bit budget:
+\begin{equation}
+  Mb + \bigl(q - (M-1)b\bigr) = b + q,
+\end{equation}
+so the depth-$M$ leakage ratio (\lean{depthStabilityExponent}) scales linearly with depth:
+\begin{equation}\label{eq:beta_m}
+  \beta_M := \mlean{stabilityExponent}\,(Mb)\,(q - (M-1)b) = \frac{Mb}{b+q}.
+\end{equation}
+Applying Theorem~\ref{thm:single} to Theorems~\ref{thm:matmul_exp} and~\ref{thm:kron_exp} (alongside $\operatorname{rank}(\mlean{matProd}\,M\,Z) \le \operatorname{rank}(Z_k)$ for all $k \in \mathrm{Fin}\,M$) certifies both the composed product and every constituent factor:
+
+\begin{theorem}[Lean 4: \lean{depth\_\br M\_\br matmul\_\br certified\_\br rank\_\br floor} \& \lean{depth\_\br M\_\br kronecker\_\br certified\_\br rank\_\br floor}]
+\label{thm:depth_floor}
+If $M \ge 1$, $(M-1)b < q$, and $Y_{\mathrm{inv}}\,\lean{matProd}\,M\,Y = I_d$ with $\fnorm{Y_{\mathrm{inv}}}\widetilde{\varepsilon}_M < 1$, then both $\lean{matProd}\,M\,(\lambda i \mapsto (\code{chk}_i).\lean{Z})$ and each individual layer $(\code{chk}_k).\lean{Z}$ satisfy
+{\small
+\begin{multline*}
+  \left(1 - \frac{Mb}{b+q}\right) d - \frac{d}{(b+q)\log_2 p}\log_2\!\left(\frac{\fnorm{\mlean{matProd}\,M\,Y} + \widetilde{\varepsilon}_M}{\sqrt{d}}\right) \\
+  \le \operatorname{rank}((\mlean{chk}_k).\mlean{Z}).
+\end{multline*}
+}
+For $\lean{kronPow}\,Y\,M$ ($d^M \times d^M$), $\operatorname{rank}(\lean{kronPow}\,(\code{chk.Z})\,M)$ obeys the same floor with $d$ replaced by $d^M$ and $\widetilde{\varepsilon}_M = (\fnorm{Y}+\varepsilon)^M - \fnorm{Y}^M$.
+\end{theorem}
+
+\subsection{The Sharp Collapse Boundary: $(M-1)b < q$ vs.\ $q \le (M-1)b$}
+Requiring $q_{\mathrm{eff}}(M) = q - (M-1)b \ge 1$ isolates the exact \emph{if-and-only-if} depth horizon:
+\begin{equation}
+  (M - 1)b < q \iff M \le \left\lceil \frac{q}{b} \right\rceil,
+\end{equation}
+while $M^* = \lfloor q/b \rfloor$ serves as the conservative integer ceiling ensuring a full $b$-bit margin ($q - Mb \ge 0$). Table~\ref{tab:depth_demo} highlights this distinction quantitatively from \code{rankguard\_cli.py --demo-table}: when $b \mid q$ (MPC $q=64, b=16 \implies M^*=4$; RNS-CKKS $q=120, b=40 \implies M^*=3$), $\lceil q/b \rceil = \lfloor q/b \rfloor$ and collapse hits at $M = M^* + 1$; when $b \nmid q$ (RNS-CKKS $q=180, b=40$), $\lfloor q/b \rfloor = 4$ is conservative while depth $M = 5 = \lceil 180/40 \rceil$ retains $q_{\mathrm{eff}} = 20 \ge 1$ ($r_{\min} = 22$) before collapsing at $M = 6$ ($q_{\mathrm{eff}} = -20$).
+
+Two Lean~4 theorems prove this threshold is algebraically sharp:
+\begin{enumerate}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Integrality Failure (\lean{critical\_\br depth\_\br collapse\_\br witness}):} When $q < (M-1)b$ ($b, q \ge 1, M \ge 2$), the $1\times 1$ modular cross-term $G_0 \cdot Z_{\mathrm{tail}} = p^{q - (M-1)b}$ lies strictly in $(0, 1)$, so $\neg \exists k \in \Z,\, k = G_0 Z_{\mathrm{tail}}$.
+  \item \textbf{Noiseless Rank-$0$ Depth Collapse (\lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof}):} Even at the boundary $q = (M-1)b$ (and any $q \le (M-1)b$), for \emph{every} $d \ge 1$ and $\varepsilon = 0$ ($L = 0$), there exist $M$ layers $\code{chk}_i : \lean{QuantizedModularCheck}\,(Y_i)\,p\,b\,q\,0$ such that
+  \begin{align*}
+    \mlean{matProd}\,M\,Y &= I_d && (\text{rank } d), \\
+    \mlean{matProd}\,M\,(\lambda i \mapsto (\mlean{chk}_i).\mlean{Z}) &= 0 && (\text{rank } 0).
+  \end{align*}
+\end{enumerate}
+
+The proof decomposes $q = \sum_{j=0}^{M-2} e_j$ with $0 \le e_j \le b$ (`exists\_bounded\_sum\_eq`), sets layer $0$ to $Y_0 = p^q I_d$ with $\code{Z\_int}_0 = 0, \code{G\_int}_0 = I_d, L_0 = 0$, and sets layer $j+1$ to $Y_{j+1} = p^{-e_j} I_d$ with $\code{Z\_int}_{j+1} = p^{b - e_j} I_d, \code{G\_int}_{j+1} = 0, L_{j+1} = 0$. Concretely, in \code{--demo-table} for RNS-CKKS ($b=40, q=120, M=4 > M^*=3$), setting $Y_0 = 2^{120} I_4$ ($Z_0=0, G_0=I_4$) and $Y_{1,2,3} = 2^{-40} I_4$ reproduces $I_4$ identically with $L=0$ while collapsing $\prod_i Z_i$ to rank~$0$.
+
+\begin{table}[t]
+\centering
+\caption{Synthetic depth-$M$ degradation on MPC ($p=2, q=64, d=768, \varepsilon_k=10^{-3}$) and RNS-CKKS ($p=2, b=40, d=256, \varepsilon_k=10^{-4}$) presets (\code{--demo-table}).}
+\label{tab:depth_demo}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Preset & $M^*$ & $M$ & $q_{\mathrm{eff}}$ & Sound? & $\beta_M$ & $r_{\min}$ ($r_{\min}/d$) \\
+\midrule
+MPC ($q{=}64,b{=}16$)  & 4 & 1 & 64 & True  & 0.2000 & 615 (80.0\%) \\
+MPC ($q{=}64,b{=}16$)  & 4 & 2 & 48 & True  & 0.4000 & 461 (60.0\%) \\
+MPC ($q{=}64,b{=}16$)  & 4 & 3 & 32 & True  & 0.6000 & 307 (39.9\%) \\
+MPC ($q{=}64,b{=}16$)  & 4 & 4 & 16 & True  & 0.8000 & 135 (17.5\%) \\
+MPC ($q{=}64,b{=}16$)  & 4 & 5 &  0 & False & 1.0000 & \textbf{0 (collapse)} \\
+\midrule
+CKKS ($q{=}120,b{=}40$) & 3 & 1 & 120 & True  & 0.2500 & 192 (75.0\%) \\
+CKKS ($q{=}120,b{=}40$) & 3 & 2 &  80 & True  & 0.5000 & 128 (50.0\%) \\
+CKKS ($q{=}120,b{=}40$) & 3 & 3 &  40 & True  & 0.7500 &  64 (25.0\%) \\
+CKKS ($q{=}120,b{=}40$) & 3 & 4 &   0 & False & 1.0000 & \textbf{0 (collapse)} \\
+CKKS ($q{=}180,b{=}40$) & 4 & 5 &  20 & True  & 0.9091 &  22 (8.4\%) \\
+CKKS ($q{=}180,b{=}40$) & 4 & 6 & -20 & False & 1.0909 & \textbf{0 (collapse)} \\
+CKKS ($q{=}240,b{=}40$) & 6 & 6 &  40 & True  & 0.8571 &  32 (12.4\%) \\
+CKKS ($q{=}240,b{=}40$) & 6 & 7 &   0 & False & 1.0000 & \textbf{0 (collapse)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Systems Mapping and Related Frameworks}
+\label{sec:systems}
+
+RankGuard unifies rank soundness across three major cryptographic computation backends, summarized in Table~\ref{tab:systems}:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{ZKML Proof-of-Weights (Goldilocks vs.\ Binary Rings):} Prime-field SNARKs over Goldilocks ($p = 2^{64}-2^{32}+1, q=1$) suffer severe modular leakage $\beta_1 = b/(b+1)$ if fractional scaling $b > 0$ is used without range checks: on a synthetic $768\times 768$ Transformer profile ($\varepsilon = 10^{-3}$), $b=8$ yields $\beta_1 = 0.8889$ and certifies only $r_{\min} = 84$ ($10.94\%$), whereas integer-only $b=0$ retains $756$ ($98.44\%$) and $32$-bit binary range checks ($p=2, q=32, b=8$) retain $596$ ($77.60\%$).
+  \item \textbf{Ring-MPC ($\Z / 2^{64}\Z$):} Protocols like ABY3~\cite{aby3} and CrypTFlow2~\cite{cryptflow2} evaluate quantized matrices in $64$-bit rings ($p=2, q=64$). At $b=16$, single-layer execution retains $80\%$ rank, while un-truncated sequential depth $M = 5$ exceeds $M^* = 4$ and collapses.
+  \item \textbf{RNS-CKKS Homomorphic Encryption:} With RNS modulus chain $q \in \{120, 180, 240\}$ bits and CKKS rescaling factor $\Delta = 2^{40}$ ($b=40$)~\cite{rnsckks2019}, RankGuard recovers the exact multiplicative depth ceiling $M \le \lceil q/b \rceil$ (conservatively $M^* = \lfloor q/b \rfloor \in \{3, 4, 6\}$) requiring bootstrapping.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Synthetic Transformer SVD benchmark comparing Goldilocks prime field ($p \approx 2^{64}, q=1$) against binary rings ($p=2, q \in \{32, 64\}$) at $\varepsilon = 10^{-3}$ (\code{--demo-table}).}
+\label{tab:synth_zkml}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}rlcccccc@{}}
+\toprule
+$d$ & Preset & $b$ & $q$ & $\beta_1$ & $d^*$ & $r_{\min}$ & Ratio \\
+\midrule
+ 768 & Goldilocks exact   &  0 &  1 & 0.0000 &  768 &  756 & 0.9844 \\
+ 768 & Goldilocks scaled  &  8 &  1 & 0.8889 &  768 &   84 & 0.1094 \\
+ 768 & Binary Ring ($32$) &  8 & 32 & 0.2000 &  768 &  596 & 0.7760 \\
+ 768 & Binary Ring ($64$) & 16 & 64 & 0.2000 &  768 &  605 & 0.7878 \\
+\midrule
+4096 & Goldilocks exact   &  0 &  1 & 0.0000 & 4096 & 4032 & 0.9844 \\
+4096 & Goldilocks scaled  &  8 &  1 & 0.8889 & 4096 &  448 & 0.1094 \\
+4096 & Binary Ring ($32$) &  8 & 32 & 0.2000 & 4096 & 3175 & 0.7751 \\
+4096 & Binary Ring ($64$) & 16 & 64 & 0.2000 & 4096 & 3226 & 0.7876 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:synth_zkml} isolates why binary range-check rings dramatically outperform un-range-checked prime-field SNARK encodings whenever fixed-point scaling $b > 0$ is needed. On both $768\times 768$ and $4096\times 4096$ Transformer spectra, moving from $b=8, q=1$ ($\beta_1 = 8/9$) to a $32$-bit ring ($p=2, q=32, b=8$) cuts modular leakage from $88.9\%$ to $20.0\%$, lifting certified rank from $10.94\%$ to $77.60\%$ ($77.51\%$ at $4096\times 4096$). Note also how the Bruhat--Tits SNF machinery in \code{RankGuard/SNFValuation.lean} complements modular rank certification: whereas \lean{certified\_\br rank\_\br floor\_\br single\_\br layer} bounds $\operatorname{rank}(Z)$ under wraparound $p^q G$, \lean{adelic\_\br matrix\_\br product\_\br inequality} bounds integer-factorization Frobenius energy when $Z_{\mathrm{int}}$ itself is further decomposed into low-rank factors $U V$.
+
+\begin{table}[t]
+\centering
+\caption{Cryptographic deployment parameter regimes modeled by \lean{QuantizedModularCheck} and \code{rankguard\_cli.py}.}
+\label{tab:systems}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}lccc>{\raggedright\arraybackslash}X@{}}
+\toprule
+Backend & $p$ & $b$ & $q$ & Soundness Implication \\
+\midrule
+Goldilocks SNARK ($b=0$) & $p_{64}$ & $0$ & $1$ & $\beta_1 = 0$; $98.44\%$ rank ($d=768$) \\
+Goldilocks SNARK ($b=8$) & $p_{64}$ & $8$ & $1$ & $\beta_1 = 8/9$; collapses to $10.94\%$ \\
+ZKML Binary Ring & $2$ & $8$--$16$ & $32$ & Goldilocks saddle $b^*$ ($M^* = 2$--$4$) \\
+MPC \code{uint64} Ring & $2$ & $16$ & $64$ & $80.0\%$ rank at $M=1$; $0$ at $M=5$ \\
+RNS-CKKS ($q{=}120$) & $2$ & $40$ & $120$ & Bootstrap every $\le 3$ layers \\
+RNS-CKKS ($q{=}240$) & $2$ & $40$ & $240$ & Bootstrap every $\le 6$ layers \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{10-Layer Open-Weight Audit \& The Goldilocks Saddle}
+\label{sec:empirical}
+
+\subsection{Pure-NumPy HTTP Range Audit Setup}
+To measure RankGuard on real open-weight Transformer layers without introducing heavy ML runtimes, we extended \code{python/fetch\_open\_weight\_layer.py} and \code{python/rankguard\_cli.py} with a dependency-light `.safetensors` decoder (pure NumPy + Python stdlib HTTP \code{Range}). Decoding \code{BF16} weights into IEEE~754 \code{float64} via bit-exact uint16-to-float32 shifts, we fetched $10$ un-sharded Apache-2.0 weight tensors spanning two independent model families, three structural shapes (square attention, rectangular GQA, rectangular SwiGLU MLP), and early/mid/late depths:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{\code{Qwen/Qwen2.5-0.5B-Instruct} ($8$ layers):} \code{L0.q\_proj} ($896 \times 896$), \code{L0.o\_proj} ($896 \times 896$), \code{L0.k\_proj} ($128 \times 896$), \code{L0.v\_proj} ($128 \times 896$), \code{L0.mlp.up\_proj} ($4864 \times 896$), \code{L0.mlp.down\_proj} ($896 \times 4864$), \code{L12.q\_proj} ($896 \times 896$), and \code{L23.q\_proj} ($896 \times 896$).
+  \item \textbf{\code{HuggingFaceTB/SmolLM2-360M-Instruct} ($2$ layers):} \code{L0.q\_proj} ($960 \times 960$) and \code{L0.k\_proj} ($320 \times 960$).
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Empirical singular-value spectra and fixed-point quantization Frobenius drift $\varepsilon_{\mathrm{quant}}(b)$ across $10$ open-weight \code{BF16} layers (\code{docs/benchmark\_results.json}). Across all $10$ layers, $\varepsilon_{\mathrm{quant}}(40) = 0$ because \code{BF16} has $7$ explicit mantissa bits.}
+\label{tab:spec}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Layer ID & $(m,n)$ & $\fnorm{Y}$ & $\sigma_1$ & $\sigma_{r/2}$ & $\sigma_r$ & Stable Rank & $\varepsilon(8)$ & $\varepsilon(12)$ & $\varepsilon(16)$ & $\varepsilon(24)$ \\
+\midrule
+\code{qwen\_L0\_q\_proj}    & $(896,896)$  & $59.800$  & $35.160$ & $0.2231$ & $9.88\times 10^{-5}$ & $2.89$   & $1.018\times 10^{0}$ & $5.247\times 10^{-2}$ & $9.431\times 10^{-4}$ & $2.463\times 10^{-7}$ \\
+\code{qwen\_L0\_o\_proj}    & $(896,896)$  & $11.764$  & $2.716$  & $0.1181$ & $7.10\times 10^{-5}$ & $18.76$  & $1.011\times 10^{0}$ & $6.596\times 10^{-2}$ & $1.766\times 10^{-3}$ & $4.421\times 10^{-7}$ \\
+\code{qwen\_L0\_k\_proj}    & $(128,896)$  & $27.295$  & $12.466$ & $0.5831$ & $8.61\times 10^{-2}$ & $4.79$   & $3.864\times 10^{-1}$ & $1.904\times 10^{-2}$ & $3.363\times 10^{-4}$ & $7.425\times 10^{-8}$ \\
+\code{qwen\_L0\_v\_proj}    & $(128,896)$  & $3.885$   & $0.633$  & $0.3014$ & $2.48\times 10^{-2}$ & $37.70$  & $3.813\times 10^{-1}$ & $2.512\times 10^{-2}$ & $6.734\times 10^{-4}$ & $1.950\times 10^{-7}$ \\
+\code{qwen\_L0\_mlp\_up}    & $(4864,896)$ & $38.110$  & $2.251$  & $1.2327$ & $3.39\times 10^{-1}$ & $286.59$ & $2.356\times 10^{0}$ & $1.545\times 10^{-1}$ & $3.097\times 10^{-3}$ & $7.553\times 10^{-7}$ \\
+\code{qwen\_L0\_mlp\_down}  & $(896,4864)$ & $37.906$  & $3.752$  & $1.2441$ & $1.97\times 10^{-1}$ & $102.07$ & $2.356\times 10^{0}$ & $1.543\times 10^{-1}$ & $3.171\times 10^{-3}$ & $7.716\times 10^{-7}$ \\
+\code{qwen\_L12\_q\_proj}   & $(896,896)$  & $19.277$  & $2.392$  & $0.3191$ & $1.04\times 10^{-4}$ & $64.93$  & $1.012\times 10^{0}$ & $6.436\times 10^{-2}$ & $1.366\times 10^{-3}$ & $3.370\times 10^{-7}$ \\
+\code{qwen\_L23\_q\_proj}   & $(896,896)$  & $19.711$  & $3.202$  & $0.2517$ & $1.59\times 10^{-4}$ & $37.89$  & $1.010\times 10^{0}$ & $6.395\times 10^{-2}$ & $1.589\times 10^{-3}$ & $3.852\times 10^{-7}$ \\
+\code{smollm2\_L0\_q\_proj} & $(960,960)$  & $135.053$ & $62.611$ & $0.6473$ & $2.68\times 10^{-5}$ & $4.65$   & $1.105\times 10^{0}$ & $4.529\times 10^{-2}$ & $7.539\times 10^{-4}$ & $1.896\times 10^{-7}$ \\
+\code{smollm2\_L0\_k\_proj} & $(320,960)$  & $125.733$ & $53.788$ & $1.3040$ & $4.69\times 10^{-2}$ & $5.46$   & $6.383\times 10^{-1}$ & $2.249\times 10^{-2}$ & $3.648\times 10^{-4}$ & $7.509\times 10^{-8}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:spec} summarizes the singular-value spectra and empirical quantization drift $\varepsilon_{\mathrm{quant}}(b)$ across all $10$ layers. Every matrix has full numerical rank $r = \min(m, n)$, yet spectral conditioning varies dramatically by layer type: square attention layers exhibit decaying tails ($\sigma_r \sim 2.68\times 10^{-5}$--$1.59\times 10^{-4}$, stable rank $2.89$--$64.93$), whereas SwiGLU feed-forward projections preserve wide, flat spectra ($\sigma_r \in [0.197, 0.339]$, stable rank $102.07$--$286.59$). At $b = 40$, $\varepsilon_{\mathrm{quant}}(40) = 0$ identically across every \code{BF16} tensor.
+
+\subsection{\texorpdfstring{The Goldilocks Bit-Budget Saddle ($q = 32$)}{The Goldilocks Bit-Budget Saddle (q = 32)}}
+When fixing a ring modulus $q = 32$ and auditing at realistic tolerance $\varepsilon(b) = \max(1.05\,\varepsilon_{\mathrm{quant}}(b), 10^{-12})$, Theorem~\ref{thm:single} exhibits a sharp \emph{Goldilocks saddle} as a function of fixed-point precision $b$:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Too small $b$ (Continuous Drowning):} Rounding error scales as $\varepsilon_{\mathrm{quant}}(b) \propto \sqrt{mn}\,2^{-b}$, collapsing the certifiable singular subspace $d^*$ where $\sigma_{d^*} > \varepsilon$. Notably, on \code{qwen\_L0\_mlp\_up} at $b=8$, $\varepsilon(8) = 2.356 > \sigma_1 = 2.251$, giving $d^* = 0$ and $r_{\min} = 0$.
+  \item \textbf{Too large $b$ (Modular Tax):} Once $1.05\,\varepsilon_{\mathrm{quant}}(b) < \sigma_r$, $d^*$ saturates at $r = \min(m,n)$; every extra bit of $b$ increases $\beta_1 = b/(b+32)$, strictly decreasing $(1 - \beta_1)r$.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{ZKML $32$-bit ring ($p=2, q=32$) Goldilocks scale sweep across $b \in \{8,10,12,14,16,20,24\}$, alongside MPC \code{uint64} ($q=64,b=16$) and RNS-CKKS ($b=40, q \in \{120,180,240\}$) certified rank floors $r_{\min}$ at $\varepsilon = \max(1.05\,\varepsilon_{\mathrm{quant}}(b), 10^{-12})$.}
+\label{tab:goldilocks}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+Layer ID & $r$ & $b^*$ & $b{=}8$ & $b{=}10$ & $b{=}12$ & $b{=}14$ & $b{=}16$ & $b{=}20$ & $b{=}24$ & MPC ($q{=}64,b{=}16$) & CKKS ($q{=}120/180/240$) \\
+\midrule
+\code{qwen\_L0\_q\_proj}    & 896 & \textbf{14} & 110 & 292 & 506 & \textbf{582} (65.0\%) & 577 & 535 & 497 & 703 (78.5\%) & 667 / 730 / 765 \\
+\code{qwen\_L0\_o\_proj}    & 896 & \textbf{16} &  33 & 179 & 431 & 577 & \textbf{612} (68.3\%) & 575 & 534 & 719 (80.2\%) & 680 / 739 / 773 \\
+\code{qwen\_L0\_k\_proj}    & 128 & \textbf{10} &  60 & \textbf{92} (71.9\%) &  90 &  86 &  82 &  76 &  71 & 101 (78.9\%) &  95 / 104 / 110 \\
+\code{qwen\_L0\_v\_proj}    & 128 & \textbf{12} &  30 &  95 & \textbf{97} (75.8\%) &  94 &  90 &  83 &  77 & 105 (82.0\%) &  98 / 106 / 111 \\
+\code{qwen\_L0\_mlp\_up}    & 896 & \textbf{10} &   0 & \textbf{667} (74.4\%) & 645 & 617 & 591 & 546 & 507 & 713 (79.6\%) & 671 / 732 / 767 \\
+\code{qwen\_L0\_mlp\_down}  & 896 & \textbf{10} &   2 & \textbf{655} (73.1\%) & 645 & 617 & 591 & 546 & 507 & 713 (79.6\%) & 671 / 732 / 767 \\
+\code{qwen\_L12\_q\_proj}   & 896 & \textbf{14} &  76 & 378 & 561 & \textbf{618} (69.0\%) & 608 & 563 & 523 & 722 (80.6\%) & 676 / 736 / 771 \\
+\code{qwen\_L23\_q\_proj}   & 896 & \textbf{16} &  87 & 330 & 522 & 602 & \textbf{604} (67.4\%) & 562 & 522 & 718 (80.1\%) & 676 / 736 / 770 \\
+\code{smollm2\_L0\_q\_proj} & 960 & \textbf{14} & 250 & 468 & 591 & \textbf{612} (63.8\%) & 596 & 552 & 513 & 741 (77.2\%) & 708 / 777 / 816 \\
+\code{smollm2\_L0\_k\_proj} & 320 & \textbf{10} & 171 & \textbf{218} (68.1\%) & 213 & 204 & 195 & 180 & 167 & 245 (76.6\%) & 235 / 258 / 272 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:goldilocks} maps the exact optimum $b^*$ across all $10$ layers:
+\begin{enumerate}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{GQA \& SwiGLU Projections ($b^* = 10$--$12$):} Large trailing singular values allow $b^* = 10$ (or $12$ for \code{v\_proj}) to clear $\sigma_r$ cleanly, certifying $68.1\%$--$75.8\%$ of $\min(m, n)$ before modular leakage penalizes larger $b$.
+  \item \textbf{Square Attention Projections ($b^* = 14$--$16$):} Deeper spectral tails shift the optimum right to $b^* = 14$ (\code{L0.q\_proj}, \code{L12.q\_proj}, \code{SmolLM2 q\_proj}) or $b^* = 16$ (\code{L0.o\_proj}, \code{L23.q\_proj}), certifying $63.8\%$--$69.0\%$. Notice that early, mid, and late Transformer depths behave consistently, while \code{Qwen2.5} and \code{SmolLM2} mirror each other closely.
+  \item \textbf{Real-Layer Depth-$M$ Horizons (Table~\ref{tab:real_depth}):} Evaluating \code{certified\_rank\_floor\_depth\_m} at each real layer's $\fnorm{Y}$ and empirical $\varepsilon_{\mathrm{quant}}$ confirms steady linear decay across $M \le M^*$ followed by instant rank-$0$ collapse at $M = M^* + 1$.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{Depth-$M$ certified rank horizons on the $10$ real \code{BF16} layers using actual $\fnorm{Y}$ and empirical $\varepsilon_{\mathrm{quant}}(b)$ under MPC \code{uint64} ($b=16, q=64, M^*=4$) and RNS-CKKS ($b=40$, $q=120 \implies M^*=3$ and $q=240 \implies M^*=6$).}
+\label{tab:real_depth}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccccccccccccc@{}}
+\toprule
+Layer ID & $r$ & \multicolumn{5}{c}{MPC \code{uint64} ($M = 1 \dots 5$)} & \multicolumn{4}{c}{CKKS $q{=}120$ ($M = 1 \dots 4$)} & \multicolumn{5}{c}{CKKS $q{=}240$ ($M = 1,2,4,6,7$)} \\
+\cmidrule(lr){3-7} \cmidrule(lr){8-11} \cmidrule(lr){12-16}
+ & & 1 & 2 & 3 & 4 & 5 & 1 & 2 & 3 & 4 & 1 & 2 & 4 & 6 & 7 \\
+\midrule
+\code{qwen\_L0\_q\_proj}    & 896 & 706 & 527 & 345 & 125 & \textbf{0} & 667 & 443 & 219 & \textbf{0} & 765 & 637 & 381 & 125 & \textbf{0} \\
+\code{qwen\_L0\_o\_proj}    & 896 & 732 & 553 & 373 & 184 & \textbf{0} & 680 & 456 & 232 & \textbf{0} & 773 & 645 & 389 & 133 & \textbf{0} \\
+\code{qwen\_L0\_k\_proj}    & 128 & 101 &  75 &  50 &  22 & \textbf{0} &  95 &  63 &  31 & \textbf{0} & 110 &  91 &  55 &  18 & \textbf{0} \\
+\code{qwen\_L0\_v\_proj}    & 128 & 105 &  80 &  54 &  28 & \textbf{0} &  98 &  66 &  34 & \textbf{0} & 111 &  93 &  56 &  19 & \textbf{0} \\
+\code{qwen\_L0\_mlp\_up}    & 896 & 713 & 534 & 350 & 128 & \textbf{0} & 671 & 447 & 223 & \textbf{0} & 767 & 639 & 383 & 127 & \textbf{0} \\
+\code{qwen\_L0\_mlp\_down}  & 896 & 713 & 534 & 350 & 128 & \textbf{0} & 671 & 447 & 223 & \textbf{0} & 767 & 639 & 383 & 127 & \textbf{0} \\
+\code{qwen\_L12\_q\_proj}   & 896 & 724 & 545 & 365 & 169 & \textbf{0} & 676 & 452 & 228 & \textbf{0} & 771 & 643 & 387 & 131 & \textbf{0} \\
+\code{qwen\_L23\_q\_proj}   & 896 & 724 & 545 & 364 & 166 & \textbf{0} & 676 & 452 & 228 & \textbf{0} & 770 & 642 & 386 & 130 & \textbf{0} \\
+\code{smollm2\_L0\_q\_proj} & 960 & 743 & 551 & 354 &  97 & \textbf{0} & 708 & 468 & 228 & \textbf{0} & 816 & 679 & 405 & 130 & \textbf{0} \\
+\code{smollm2\_L0\_k\_proj} & 320 & 245 & 181 & 117 &  35 & \textbf{0} & 235 & 155 &  75 & \textbf{0} & 272 & 226 & 134 &  43 & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Certified Rejection of Low-Rank Downgrades}
+Using \code{--check-surrogate-rank R}, we construct the optimal Eckart--Young rank-$R$ SVD truncation $Y_R$ of each weight matrix and check $R < r_{\min}(Y, p, b, q, 1.05\,\varepsilon_{\mathrm{quant}})$. Whenever $R < r_{\min}$, Theorem~\ref{thm:single} guarantees \emph{no} quantized $(Z, G, L)$ of rank $\le R$—even with arbitrary $2^q G_{\mathrm{int}}$—can pass~\eqref{eq:seam}. As Table~\ref{tab:surrogate} shows:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item On \code{qwen\_L0\_o\_proj}, setting $b=8$ ($q=32$) yields $r_{\min} = 33$, allowing a severely degraded rank-$64$ surrogate ($7.1\%$ of full rank) to sit above the floor. Shifting to Goldilocks $b^* = 16$ raises $r_{\min}$ to $612$ ($68.3\%$), certifying strict rejection of both $R=64$ and $R=256$.
+  \item Across all $10$ layers, every half-rank downgrade $R = \lfloor \min(m, n)/2 \rfloor$ is rejected unconditionally under Goldilocks $(b^*, 32)$ and MPC $(16, 64)$.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Low-rank Eckart--Young surrogate rejection audit across real layers at $\varepsilon = 1.05\,\varepsilon_{\mathrm{quant}}(b)$ (\code{docs/benchmark\_results.json}).}
+\label{tab:surrogate}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Layer ID & Shape $(m,n)$ & Config $(b, q)$ & Surrogate $R$ & Certified $r_{\min}$ & $\fnorm{Y - Y_R}$ & Drift Budget $\varepsilon$ & Verdict \\
+\midrule
+\code{qwen\_L0\_o\_proj}    & $(896,896)$  & $(8, 32)$  &  64 &  33 & $6.545\times 10^{0}$ & $1.062\times 10^{0}$ & \textbf{Uncertified} ($R \ge r_{\min}$) \\
+\code{qwen\_L0\_o\_proj}    & $(896,896)$  & $(16, 32)$ &  64 & 612 & $6.545\times 10^{0}$ & $1.855\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_o\_proj}    & $(896,896)$  & $(16, 32)$ & 256 & 612 & $2.749\times 10^{0}$ & $1.855\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_o\_proj}    & $(896,896)$  & $(16, 64)$ & 256 & 719 & $2.749\times 10^{0}$ & $1.855\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_q\_proj}    & $(896,896)$  & $(14, 32)$ & 256 & 582 & $5.538\times 10^{0}$ & $7.787\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_q\_proj}    & $(896,896)$  & $(16, 64)$ & 256 & 703 & $5.538\times 10^{0}$ & $9.902\times 10^{-4}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_k\_proj}    & $(128,896)$  & $(10, 32)$ &  64 &  92 & $2.520\times 10^{0}$ & $1.018\times 10^{-1}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_v\_proj}    & $(128,896)$  & $(12, 32)$ &  64 &  97 & $1.660\times 10^{0}$ & $2.638\times 10^{-2}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_mlp\_up}    & $(4864,896)$ & $(10, 32)$ & 448 & 667 & $2.103\times 10^{1}$ & $6.246\times 10^{-1}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L0\_mlp\_down}  & $(896,4864)$ & $(10, 32)$ & 448 & 655 & $2.112\times 10^{1}$ & $6.248\times 10^{-1}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L12\_q\_proj}   & $(896,896)$  & $(14, 32)$ & 448 & 618 & $3.409\times 10^{0}$ & $1.109\times 10^{-2}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{qwen\_L23\_q\_proj}   & $(896,896)$  & $(16, 32)$ & 448 & 604 & $2.573\times 10^{0}$ & $1.669\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{smollm2\_L0\_q\_proj} & $(960,960)$  & $(14, 32)$ & 480 & 612 & $6.553\times 10^{0}$ & $6.292\times 10^{-3}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\code{smollm2\_L0\_k\_proj} & $(320,960)$  & $(10, 32)$ & 160 & 218 & $9.309\times 10^{0}$ & $1.464\times 10^{-1}$ & \textbf{Rejected} ($R < r_{\min}$) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Practical Compiler and Pipeline Integrations}
+We operationalize both theorems in two lightweight integration tools under \code{examples/}:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Per-Layer ZKML Policy Synthesizer (\code{examples/zkml\_layer\_policy.py}):} Given a \code{.safetensors} checkpoint directory, ring width $q$, and rank-retention SLA (e.g., $r_{\min} \ge 0.63\,\min(m,n)$), the synthesizer picks the \emph{minimum-cost} scale $b_{\mathrm{rec}}$ meeting the SLA, minimizing ZK range-check bits and maximizing sharp uncleaned depth $M_{\max} = \lfloor (q - 1)/b \rfloor + 1$ (falling back to Goldilocks $b^*$ if $q$ cannot satisfy the SLA). Across the $10$ cached layers at $q = 32$ and $63\%$ SLA, all layers satisfy the SLA without uniform over-allocation: rectangular GQA and SwiGLU layers select $b_{\mathrm{rec}} = 10$ ($M_{\max} = 4$), whereas square attention layers select $b_{\mathrm{rec}} = 14$ ($M_{\max} = 3$).
+  \item \textbf{Heterogeneous Depth-Barrier Linter (\code{examples/fhe\_circuit\_linter.py}):} Extending Theorem~\ref{thm:depth_floor} (\S\ref{sec:depth}) to mixed-precision pipelines $(b_1, \dots, b_M)$, each stage between bootstrapping or range-clean barriers checks $q_{\mathrm{eff}} = q - (\sum_{i \in S} b_i - \min_{i \in S} b_i) \ge 1$. On an unbootstrapped $4$-stage $b=40, q=120$ LoRA/projection chain (\code{o\_proj -> lora\_down\_A -> lora\_up\_B -> mlp.gate\_proj}), the linter flags \code{CRITICAL: RANK-0 COLLAPSE POSSIBLE} at Stage~4 ($q_{\mathrm{eff}} = 0$) and verifies restoration to $q_{\mathrm{eff}} = 120$ (\code{SOUND}) once a bootstrapping barrier precedes \code{mlp.gate\_proj}.
+\end{itemize}
+
+\section{Zero-Trust Verification \& Reproducibility}
+\label{sec:audit}
+
+\paragraph{Zero-Trust Lean 4.37.0 Kernel Audit.} All formalization modules (\code{RankGuard.lean}, \code{RankGuard/SNFValuation.lean}, \code{RankGuard/SingleLayerSoundness.lean}, \code{RankGuard/DepthDegradation.lean}) compile cleanly under Lean~4.37.0's \code{module} system with zero external Lean dependencies beyond pinned Mathlib4. Executing \code{./scripts/audit\_axioms.sh} enforces five verification gates:
+\begin{enumerate}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{Zero cheat tokens:} Source scan confirms $0$ instances of \code{skipKernelTC}, \code{implemented\_by}, \code{extern}, \code{native\_decide}, \code{admit}, \code{axiom}, or \code{opaque}.
+  \item \textbf{Zero proof gaps:} Source scan confirms $0$ \code{sorry} occurrences.
+  \item \textbf{Cold 0-warning build:} Clearing \code{.lake/build} and running \code{lake build} completes $5{,}577$ build jobs with $0$ errors and $0$ warnings.
+  \item \textbf{Kernel replay:} With \code{ulimit -n 4096}, \code{lake env leanchecker RankGuard} independently replays and checks every exported declaration.
+  \item \textbf{Standard-axiom lock:} Kernel \code{\#print axioms} checks over all $33$ exported theorems and lemmas verify strict restriction to \code{[Classical.choice, Quot.sound, propext]}.
+\end{enumerate}
+
+\paragraph{Python Verification \& Cryptographic Provenance.} All $15$ tests in \code{tests/test\_rankguard.py} pass under \code{.venv/bin/pytest -q}, validating rational rank-$1$ spoofing witnesses, RNS-CKKS and MPC rank-$0$ depth-collapse witnesses, bit-exact \code{.safetensors} serialization, \code{--check-surrogate-rank}, per-layer SLA policy synthesis, heterogeneous FHE barrier linting, and \code{docs/benchmark\_results.json} invariants. Table~\ref{tab:hashes} records the complete 64-character raw tensor SHA-256 hashes for all $10$ audited open-weight matrices. Everything reproduces via:
+\begin{quote}\footnotesize\ttfamily
+./scripts/audit\_axioms.sh\\
+.venv/bin/pytest -q\\
+.venv/bin/python python/fetch\_open\_weight\_layer.py --benchmark-sweep\\
+.venv/bin/python python/rankguard\_cli.py --benchmark-sweep\\
+.venv/bin/python examples/zkml\_layer\_policy.py --checkpoint-dir .cache/rankguard\\
+.venv/bin/python examples/fhe\_circuit\_linter.py
+\end{quote}
+
+\paragraph{AI-Collaboration Provenance.} Theorem proofs, Lean~4.37.0 module engineering, pure-NumPy \code{.safetensors} tooling, and manuscript preparation were developed in human-directed interactive sessions assisted by AI coding agents under zero-trust verification: every formal claim is mechanically verified by the Lean~4 kernel (\code{leanchecker} + \code{\#print axioms}), and all empirical tables are generated deterministically from SHA-256-verified weight payloads.
+
+\begin{table*}[t]
+\centering
+\caption{Complete cryptographic provenance (full 64-character raw payload SHA-256 digests and exact byte sizes) for all $10$ open-weight \code{BF16} layers cached via HTTP \code{Range}.}
+\label{tab:hashes}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}llrl@{}}
+\toprule
+Layer ID & Source Tensor Key & Bytes & Full Raw Payload SHA-256 Digest \\
+\midrule
+\code{qwen\_L0\_q\_proj}    & \code{model.layers.0.self\_attn.q\_proj.weight}  & 1,605,632 & \code{7af566022f07072d911a22135d8835121b1fe44e05e2d9a009c1263cba98fdef} \\
+\code{qwen\_L0\_o\_proj}    & \code{model.layers.0.self\_attn.o\_proj.weight}  & 1,605,632 & \code{550df0b768809efcfc3cda7f8bf86e5c1d64ec5a456fa8c443a51d6bbf20c8d6} \\
+\code{qwen\_L0\_k\_proj}    & \code{model.layers.0.self\_attn.k\_proj.weight}  &   229,376 & \code{e26298921de4a3580417534336302070ab0e25f64a0a2dec7f9cbee98dfe5f15} \\
+\code{qwen\_L0\_v\_proj}    & \code{model.layers.0.self\_attn.v\_proj.weight}  &   229,376 & \code{e91cd98736944a3939585889527255165ace900bc926e85b1f13d90d3cad6e0c} \\
+\code{qwen\_L0\_mlp\_up}    & \code{model.layers.0.mlp.up\_proj.weight}       & 8,716,288 & \code{c66e277c3f509f8b2e3b40155a954f98ac5753870d344c9f67005f7108991862} \\
+\code{qwen\_L0\_mlp\_down}  & \code{model.layers.0.mlp.down\_proj.weight}     & 8,716,288 & \code{195f2fd5f3bc96980f509c46b59180cfe3eacba58cb890381900d4c118157200} \\
+\code{qwen\_L12\_q\_proj}   & \code{model.layers.12.self\_attn.q\_proj.weight} & 1,605,632 & \code{e1818f862dec0e01975debeb084759c0a9d6fd3df8f6d3a38b8bb7f83efcb1fb} \\
+\code{qwen\_L23\_q\_proj}   & \code{model.layers.23.self\_attn.q\_proj.weight} & 1,605,632 & \code{bc8003e71b8f6f622b6f648e0212456b455feffa0ca1ef377c5c6584b1668aa1} \\
+\code{smollm2\_L0\_q\_proj} & \code{model.layers.0.self\_attn.q\_proj.weight}  & 1,843,200 & \code{deb5b45e7bf4b97a24115641855ea83cb51b3c8466f425ff87e8802f230a7b5f} \\
+\code{smollm2\_L0\_k\_proj} & \code{model.layers.0.self\_attn.k\_proj.weight}  &   614,400 & \code{9c8178fa5d8d6b01ee76e293c8e936e6b14932691bb0610a09268659889f6e1c} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Related Work and Comparative Positioning}
+\label{sec:related}
+
+Verification of quantized and encrypted neural networks spans three largely separated communities that RankGuard bridges algebraically:
+\begin{itemize}[leftmargin=1.25em, itemsep=2pt]
+  \item \textbf{ZKML Arithmetic Integrity:} Systems such as ZKML~\cite{kang2022zkml} prove that a quantized circuit faithfully evaluates a committed matrix $Z_{\mathrm{int}}$ modulo a prime $p$, typically assuming honest fixed-point quantization or relying on expensive bit-decomposition range proofs on every intermediate product. RankGuard formalizes the exact cost of omitting or relaxing those range checks: if $b$ is uncapped, \lean{underconstrained\_\br scale\_\br rank\_\br spoof} collapses rank to~$1$, while Goldilocks ($q=1$) fractional scaling ($b>0$) incurs $\beta_1 = b/(b+1)$ leakage.
+  \item \textbf{MPC Truncation \& Ring Wraparound:} Secure 2PC/3PC engines~\cite{aby3,cryptflow2} use stochastic or deterministic local truncation modulo $2^{64}$ to control scale blowup. Our depth-$M$ theorem (\lean{depth\_\br M\_\br matmul\_\br certified\_\br rank\_\br floor}) proves that omitting truncation across $M$ linear layers consumes $b$ effective modulus bits per product, forcing rank collapse at $M > \lceil q/b \rceil$ (for $b \mid q$, $M^* + 1 = q/b + 1$).
+  \item \textbf{RNS-CKKS Approximate Noise Analysis:} Approximate FHE schemes~\cite{ckks2017,rnsckks2019} manage $\ell_\infty$/variance growth via rescaling chains $Q = \prod q_\ell$ and bootstrapping. RankGuard complements noise-budget accounting with an \emph{adversarial algebraic rank invariant}: even at zero continuous noise ($L=0$), \lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof} shows bootstrapping/modulus-refresh is structurally necessary before $(M-1)b$ reaches $q$.
+\end{itemize}
+
+To aid practical verification, Table~\ref{tab:witness_demo} summarizes the concrete constructive witnesses emitted by \code{rankguard\_cli.py --demo-table} directly alongside our Lean~4 counterexamples.
+
+\begin{table}[t]
+\centering
+\caption{Concrete constructive attack witnesses verified in exact \code{Fraction} arithmetic by \code{rankguard\_cli.py --demo-table}.}
+\label{tab:witness_demo}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Witness Regime & Exact Verified Outcome \\
+\midrule
+Scale spoof ($I_3$, $p{=}2, q{=}8, \varepsilon{=}10^{-2}$) & $b_{\mathrm{spoof}} = 20$; target rank $3 \to \operatorname{rank}(Z_{\mathrm{spoof}}) = 1$; $\fnorm{L} = 1.381 \times 10^{-3} \le \varepsilon$; identity verified \code{True}. \\
+Depth collapse (CKKS $b{=}40, q{=}120, M{=}4$) & $M = 4 > M^* = 3$; $Y_0 = 2^{120}I_4$ ($Z_0{=}0, G_0{=}I_4$), $Y_{1..3} = 2^{-40}I_4$; $L = 0$; reproduces $I_4$ \code{True} with $\operatorname{rank}(\prod Z_k) = 0$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Conclusion}
+RankGuard delivers a unified, Lean-verified framework for rank soundness under simultaneous modular wraparound and continuous drift. For single layers, capping fixed-point scale $b$ relative to $q$ guarantees linear rank preservation with leakage $\beta_1 = b/(b+q)$ independently of $\fnorm{G_{\mathrm{int}}}$, whereas leaving $b$ unconstrained admits rank-$1$ spoofing against arbitrary $I_d$. Across un-cleaned depth-$M$ compositions, bit-budget conservation $Mb + (q - (M-1)b) = b + q$ produces a sharp \emph{if-and-only-if} soundness boundary at $(M-1)b < q$: beyond $q \le (M-1)b$, noiseless compositions of $I_d$ collapse to exact rank~$0$, establishing the necessity of periodic range-cleaning or bootstrapping. Empirically, our $10$-layer open-weight audit uncovers the Goldilocks saddle $b^*$ across square attention, GQA, and SwiGLU layers and confirms certified rejection of low-rank Eckart--Young downgrades.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{ckks2017}
+J.~H. Cheon, A.~Kim, M.~Kim, and Y.~Song.
+\newblock Homomorphic encryption for arithmetic of approximate numbers.
+\newblock In \emph{ASIACRYPT}, pages 409--437. Springer, 2017.
+
+\bibitem{rnsckks2019}
+J.~H. Cheon, K.~Han, A.~Kim, M.~Kim, and Y.~Song.
+\newblock A full {RNS} variant of approximate homomorphic encryption.
+\newblock In \emph{SAC}, pages 347--368. Springer, 2019.
+
+\bibitem{aby3}
+P.~Mohassel and P.~Rindal.
+\newblock {ABY3}: A mixed protocol framework for machine learning.
+\newblock In \emph{ACM CCS}, pages 35--52, 2018.
+
+\bibitem{cryptflow2}
+D.~Rathee, M.~Rathee, N.~Kumar, N.~Chandran, D.~Gupta, A.~Rastogi, and R.~Sharma.
+\newblock {CrypTFlow2}: Practical 2-party secure inference.
+\newblock In \emph{ACM CCS}, pages 325--342, 2020.
+
+\bibitem{kang2022zkml}
+D.~Kang, T.~Hashimoto, I.~Stoica, and Y.~Ko.
+\newblock Scaling up trustless {DNN} inference with zero-knowledge proofs.
+\newblock \emph{arXiv preprint arXiv:2210.08674}, 2022.
+
+\bibitem{mathlib2020}
+The Mathlib Community.
+\newblock The {Lean} mathematical library.
+\newblock In \emph{ACM SIGPLAN CPP}, pages 367--381, 2020.
+\end{thebibliography}
+
+\end{document}

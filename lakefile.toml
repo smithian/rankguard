@@ -1,0 +1,15 @@
+name = "rankguard"
+version = "0.1.0"
+keywords = ["math", "verification", "ml"]
+defaultTargets = ["RankGuard"]
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+
+[[lean_lib]]
+name = "RankGuard"
