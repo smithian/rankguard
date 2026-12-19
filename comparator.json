@@ -1,0 +1,16 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": [
+    "RankGuard.certified_rank_floor_single_layer",
+    "RankGuard.underconstrained_scale_rank_spoof",
+    "RankGuard.depth_M_certified_rank_floor",
+    "RankGuard.critical_depth_rank_zero_collapse",
+    "RankGuard.nonvacuity_single_layer_and_depth"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

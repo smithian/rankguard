@@ -1,0 +1,217 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathlib-initiative/formalization.yaml/main/schema/formalization.schema.json
+version: "v0.4"
+
+project:
+  name: "RankGuard: Bit-Budget Rank Soundness and Depth-Collapse Barriers for Quantized Modular Linear Algebra"
+  description: >-
+    Machine-checked Lean 4.37.0 (Mathlib4) formalization establishing bit-budget rank lower
+    bounds and tight depth-collapse barriers for fixed-point matrices Z = p^(-b) * Z_int evaluated
+    against complex target operators Y under simultaneous unbounded prime-power modular wraparound
+    p^q * G_int (G_int integral with no Frobenius bound) and bounded continuous rescaling/rounding
+    drift L (frobNorm L <= eps). Combining PID unimodular Smith Normal Form row annihilation over Z
+    with Hermitian B^H * B eigenvalue AM-GM determinant bounds, we prove an unconditional single-layer
+    rank floor certifiedRankFloor with modular leakage beta_1 = b / (b + q), demonstrating that purely
+    local O(mn) entrywise precision checks plus bounded Frobenius drift serve as a sound proxy for
+    global O(n^3) operator rank. Conversely, leaving scale exponent b uncapped admits explicit
+    rank-1 spoofs matching I_d for arbitrarily small eps > 0. Across depth-M sequential compositions
+    matProd M Y without intermediate range-cleaning, an unbounded-G-safe two-error expansion proves
+    the single-layer floor extends with linear leakage beta_M = (M * b) / (b + q) whenever
+    (M - 1) * b < q, while at or beyond q <= (M - 1) * b an explicit noiseless (L = 0) construction
+    reproduces I_d whose composed Z-product collapses identically to rank 0. Includes a joint
+    non-vacuity witness for the single-layer and depth-2 hypotheses on I_2 (p = 2, b = 8, q = 32).
+  authors:
+    - "Ian W. Smith"
+  responsible_maintainers:
+    - "Ian W. Smith"
+  license: "Apache-2.0"
+
+sources:
+  - title: "RankGuard: Machine-Checked Bit-Budget Soundness and Depth-Collapse Barriers for Quantized Verifiable and Encrypted Linear Algebra"
+    authors:
+      - "Ian W. Smith"
+    id: "docs/rankguard_paper.tex"
+    type: "original-proof"
+    location: "Sections 2-4 (Theorems 3.2, 3.3, 4.1, 4.2, 4.3, 4.4)"
+    relationship: "other"
+    note: >-
+      First formal presentation and companion manuscript developed alongside this repository.
+      The main theorems in Challenge.lean correspond to Theorems 3.2, 3.3, 4.3, and 4.4 of the
+      manuscript, plus an explicit non-vacuity witness for Theorem 3.2 and Theorem 4.3. Novelty of
+      this combined modular wraparound plus Frobenius rank dichotomy has not been externally peer-reviewed.
+    author_endorsement: "endorsed"
+  - title: "Homomorphic Encryption for Arithmetic of Approximate Numbers"
+    authors:
+      - "Jung Hee Cheon"
+      - "Andrey Kim"
+      - "Miran Kim"
+      - "Yongsoo Song"
+    id: "ASIACRYPT 2017 (doi:10.1007/978-3-319-70694-8_15)"
+    type: "paper"
+    relationship: "background"
+    note: "Approximate CKKS fixed-point rescaling semantics motivating the two-error check model."
+  - title: "A Full RNS Variant of Approximate Homomorphic Encryption"
+    authors:
+      - "Jung Hee Cheon"
+      - "Kyoohyung Han"
+      - "Andrey Kim"
+      - "Miran Kim"
+      - "Yongsoo Song"
+    id: "SAC 2018 (doi:10.1007/978-3-030-10970-7_16)"
+    type: "paper"
+    relationship: "background"
+    note: "RNS-CKKS modulus chain rescaling parameters (e.g., q in {120, 180, 240}, b = 40)."
+  - title: "ABY3: A Mixed Protocol Framework for Machine Learning"
+    authors:
+      - "Payman Mohassel"
+      - "Peter Rindal"
+    id: "ACM CCS 2018 (doi:10.1145/3243734.3243760)"
+    type: "paper"
+    relationship: "background"
+    note: "Fixed-point truncation over Z / 2^64 Z in multiparty computation."
+  - title: "CrypTFlow2: Practical 2-Party Secure Inference"
+    authors:
+      - "Deevashwer Rathee"
+      - "Mayank Rathee"
+      - "Nishant Kumar"
+      - "Nishanth Chandran"
+      - "Divya Gupta"
+      - "Aseem Rastogi"
+      - "Rahul Sharma"
+    id: "ACM CCS 2020 (doi:10.1145/3372297.3417274)"
+    type: "paper"
+    relationship: "background"
+    note: "Secret-shared modular fixed-point inference motivating Z / 2^q Z wraparound modeling."
+  - title: "Scaling up Trustless DNN Inference with Zero-Knowledge Proofs"
+    authors:
+      - "Daniel Kang"
+      - "Tatsunori Hashimoto"
+      - "Ion Stoica"
+      - "Yi Sun"
+    id: "arXiv:2210.08674"
+    type: "paper"
+    relationship: "background"
+    note: "Zero-knowledge proof-of-weights fixed-point linear arithmetic context."
+
+related_formalizations: []
+
+classification:
+  arxiv:
+    - "math.NA"
+    - "cs.CR"
+    - "cs.CC"
+    - "cs.LG"
+  msc2020:
+    - "15A21"
+    - "15A18"
+    - "94A60"
+    - "68Q17"
+
+status:
+  scope: >-
+    Complete Lean 4.37.0 formalization covering single-layer certified rank lower bounds (square
+    left-invertible and rectangular singular-subspace variants), constructive rank-1 scale spoofing,
+    depth-M sequential and Kronecker unbounded-G-safe two-error expansions, depth-M certified rank
+    floors for (M - 1) * b < q, and noiseless rank-0 collapse barriers for q <= (M - 1) * b.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms:
+    - "propext"
+    - "Classical.choice"
+    - "Quot.sound"
+  main_results:
+    - declaration: "RankGuard.certified_rank_floor_single_layer"
+      file: "Solution.lean"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+      note: "Proved in RankGuard/SingleLayerSoundness.lean and exported by Solution.lean."
+    - declaration: "RankGuard.underconstrained_scale_rank_spoof"
+      file: "Solution.lean"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+      note: "Proved in RankGuard/SingleLayerSoundness.lean and exported by Solution.lean."
+    - declaration: "RankGuard.depth_M_certified_rank_floor"
+      file: "Solution.lean"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+      note: "Discharged from RankGuard.depth_M_matmul_certified_rank_floor in RankGuard/DepthDegradation.lean."
+    - declaration: "RankGuard.critical_depth_rank_zero_collapse"
+      file: "Solution.lean"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+      note: "Discharged from RankGuard.critical_depth_zero_rank_spoof in RankGuard/DepthDegradation.lean."
+    - declaration: "RankGuard.nonvacuity_single_layer_and_depth"
+      file: "Solution.lean"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+      note: "Proved directly in Solution.lean using RankGuard.SingleLayerSoundness and RankGuard.DepthDegradation."
+
+automation:
+  methods:
+    - method: "manual"
+      tool_setup: "Human mathematical problem formulation, theorem design, Challenge statement auditing, and companion manuscript authoring."
+      notes: "Human author specified definitions, exact threat-model hypotheses, and audited all Lean statements and proof architectures."
+    - method: "agent"
+      framework: "Interactive agentic Lean 4 engineering environment"
+      tool_setup: "Lean 4.37.0 compiler, built-in leanchecker, lake comparator, and automated zero-trust axiom/token audit scripts."
+      notes: >-
+        AI coding agents assisted with Lean 4 proof mechanization, Mathlib4 lemma search, Python
+        empirical .safetensors benchmarking tooling, and manuscript formatting under human direction
+        and mandatory zero-trust kernel replay (0 sorry, 0 custom axioms).
+  notes: >-
+    Every Lean proof obligation in RankGuard/ and Solution.lean is verified directly by the Lean
+    4.37.0 kernel, replayed via `lake env leanchecker`, matched against Challenge.lean via
+    `lake comparator`, and audited via `#print axioms`.
+
+fidelity:
+  divergences: >-
+    Challenge.lean states four primary theorems plus a joint non-vacuity witness corresponding 1-to-1
+    with Theorems 3.2, 3.3, 4.3, and 4.4 of docs/rankguard_paper.tex. Additional companion theorems in
+    RankGuard/SNFValuation.lean (adelic_matrix_product_inequality), RankGuard/SingleLayerSoundness.lean
+    (certified_rank_floor_rectangular, unbounded_precision_rank_collapse), and
+    RankGuard/DepthDegradation.lean (depth_M_kronecker_certified_rank_floor,
+    critical_depth_collapse_witness) are proved with 0 sorrys in the library modules and can be
+    inspected directly alongside Solution.lean. Note: all complex norms use Frobenius norm frobNorm
+    rather than spectral operator norm to preserve submultiplicativity and Kronecker isometry uniformly.
+
+review:
+  status: "self-assessed"
+  reviewers:
+    - "Ian W. Smith"
+  notes: >-
+    Zero-trust verification suite (`./scripts/audit_axioms.sh`, `lake comparator`,
+    `lake env leanchecker`, and `#print axioms`) plus human line-by-line review of Challenge.lean,
+    comparator.json, and formalization.yaml prior to submission.
+
+alignment:
+  namespace: "RankGuard"
+  statements:
+    - source: "Theorem 3.2 (Single-layer certified rank floor)"
+      lean: "certified_rank_floor_single_layer"
+      module: "Solution"
+      status: "proved"
+      note: "Proved in RankGuard.SingleLayerSoundness, re-exported via Solution; compared in comparator.json."
+    - source: "Theorem 3.3 (Underconstrained scale rank-1 spoof)"
+      lean: "underconstrained_scale_rank_spoof"
+      module: "Solution"
+      status: "proved"
+      note: "Proved in RankGuard.SingleLayerSoundness, re-exported via Solution; compared in comparator.json."
+    - source: "Theorem 4.3 (Depth-M sequential certified rank floor)"
+      lean: "depth_M_certified_rank_floor"
+      module: "Solution"
+      status: "proved"
+      note: "Discharged in Solution from RankGuard.depth_M_matmul_certified_rank_floor (RankGuard.DepthDegradation)."
+    - source: "Theorem 4.4 (Critical depth rank-0 collapse barrier)"
+      lean: "critical_depth_rank_zero_collapse"
+      module: "Solution"
+      status: "proved"
+      note: "Discharged in Solution from RankGuard.critical_depth_zero_rank_spoof (RankGuard.DepthDegradation)."
+    - source: "Joint single-layer and depth-2 non-vacuity witness"
+      lean: "nonvacuity_single_layer_and_depth"
+      module: "Solution"
+      status: "proved"
+      note: "Proved in Solution on I_2 over p = 2, b = 8, q = 32, eps = 0."

@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== 1. Scanning RankGuard/ and RankGuard.lean for banned cheat tokens ==="
+echo "=== 1. Scanning RankGuard/, RankGuard.lean, Solution.lean, Challenge.lean for banned cheat tokens ==="
 if grep -rnE "(^|[^[:alnum:]_])(skipKernelTC|implemented_by|extern|native_decide|admit|axiom|opaque)([^[:alnum:]_]|$)" \
-  RankGuard RankGuard.lean; then
+  RankGuard RankGuard.lean Solution.lean Challenge.lean; then
   echo "FAIL: Found forbidden cheat token!"
   exit 1
 fi
-echo "PASS: Zero banned cheat tokens in RankGuard/ and RankGuard.lean."
+echo "PASS: Zero banned cheat tokens in RankGuard/, RankGuard.lean, Solution.lean, Challenge.lean."
 
-echo "=== 2. Scanning all RankGuard modules for proof sorrys ==="
+echo "=== 2. Scanning RankGuard modules and Solution.lean for proof sorrys ==="
 if grep -rnE "^[[:space:]]*sorry([^[:alnum:]_]|$)|([^[:alnum:]_]|^)by[[:space:]]+sorry([^[:alnum:]_]|$)" \
-  RankGuard RankGuard.lean; then
-  echo "FAIL: Found sorry in RankGuard/ or RankGuard.lean!"
+  RankGuard RankGuard.lean Solution.lean; then
+  echo "FAIL: Found sorry in RankGuard/, RankGuard.lean, or Solution.lean!"
   exit 1
 fi
-echo "PASS: Zero proof sorrys across RankGuard/ and RankGuard.lean."
+echo "PASS: Zero proof sorrys across RankGuard/, RankGuard.lean, and Solution.lean."
+echo "NOTE: Challenge.lean intentionally contains Comparator placeholder sorrys (checked separately against Solution via lake comparator)."
 
 if [[ "${1:-}" == "--full-clean" ]]; then
   echo "=== 3. Running full clean Lean 4 build (lake clean && lake build) ==="
@@ -33,14 +34,15 @@ if grep -qiE "warning:" "${build_log}"; then
 fi
 echo "PASS: Cold build succeeded with 0 errors and 0 warnings."
 
-echo "=== 4. Running built-in Lean kernel checker (lake env leanchecker RankGuard) ==="
+echo "=== 4. Running built-in Lean kernel checker (RankGuard & Solution) ==="
 ulimit -n 4096 2>/dev/null || true
 lake env leanchecker RankGuard
-echo "PASS: leanchecker verified all exported declarations."
+lake env leanchecker Solution
+echo "PASS: leanchecker verified all exported declarations in RankGuard and Solution."
 
 echo "=== 5. Running Lean kernel #print axioms audit ==="
 axioms_out="$(lake env lean --stdin <<'EOF'
-import RankGuard
+import Solution
 
 #print axioms RankGuard.localDeficit_eq_zero_of_not_mem
 #print axioms RankGuard.localDeficit_pos_of_bruhatTitsSpan_pos
@@ -77,6 +79,9 @@ import RankGuard
 #print axioms RankGuard.depth_M_kronecker_certified_rank_floor
 #print axioms RankGuard.critical_depth_collapse_witness
 #print axioms RankGuard.critical_depth_zero_rank_spoof
+#print axioms RankGuard.depth_M_certified_rank_floor
+#print axioms RankGuard.critical_depth_rank_zero_collapse
+#print axioms RankGuard.nonvacuity_single_layer_and_depth
 EOF
 )"
 echo "${axioms_out}"
@@ -89,7 +94,7 @@ out = sys.argv[1]
 allowed = {"propext", "Classical.choice", "Quot.sound"}
 entries = re.findall(r"'([^']+)'\s+depends on axioms:\s*\[([^\]]*)\]", out, flags=re.S)
 dep_lines = [ln.strip() for ln in out.splitlines() if "depends on axioms:" in ln]
-expected = 33
+expected = 36
 if len(entries) != expected or len(dep_lines) != expected:
     print(f"FAIL: Expected {expected} audited theorems, got {len(entries)} entries / {len(dep_lines)} lines")
     sys.exit(1)

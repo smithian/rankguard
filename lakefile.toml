@@ -1,7 +1,7 @@
 name = "rankguard"
 version = "0.1.0"
 keywords = ["math", "verification", "ml"]
-defaultTargets = ["RankGuard"]
+defaultTargets = ["RankGuard", "Solution"]
 
 [leanOptions]
 pp.unicode.fun = true
@@ -13,3 +13,9 @@ scope = "leanprover-community"
 
 [[lean_lib]]
 name = "RankGuard"
+
+[[lean_lib]]
+name = "Challenge"
+
+[[lean_lib]]
+name = "Solution"
