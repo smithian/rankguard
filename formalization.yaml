@@ -168,9 +168,13 @@ automation:
         empirical .safetensors benchmarking tooling, and manuscript formatting under human direction
         and mandatory zero-trust kernel replay (0 sorry, 0 custom axioms).
   notes: >-
-    Every Lean proof obligation in RankGuard/ and Solution.lean is verified directly by the Lean
-    4.37.0 kernel, replayed via `lake env leanchecker`, matched against Challenge.lean via
-    `lake comparator`, and audited via `#print axioms`.
+    `lake comparator` (`comparator.json`) matches the five selected theorems
+    (`certified_rank_floor_single_layer`, `underconstrained_scale_rank_spoof`,
+    `depth_M_certified_rank_floor`, `critical_depth_rank_zero_collapse`, and
+    `nonvacuity_single_layer_and_depth`) between `Challenge.lean` and `Solution.lean`.
+    Separately, repository-wide verification runs `lake build` across `RankGuard/` and
+    `Solution.lean`, replays both `RankGuard` and `Solution` via `lake env leanchecker`,
+    and audits all 36 exported declarations via `#print axioms`.
 
 fidelity:
   divergences: >-
