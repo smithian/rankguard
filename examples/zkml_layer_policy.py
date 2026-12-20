@@ -2,10 +2,13 @@
 """Per-layer ZKML fixed-point scale policy synthesizer powered by RankGuard.
 
 Given a `.safetensors` layer file or a directory of `.safetensors` checkpoints,
-this tool evaluates candidate fixed-point scales `b` inside a modulus ring `p^q`
-against a target certified rank-retention SLA (`min_rank_sla * min(m, n)`),
-selecting the minimum bit-width scale `b_sla` satisfying the SLA (or falling back
-to the Goldilocks peak `b*` if the ring width `q` cannot reach the SLA).
+this tool evaluates candidate fixed-point scales `b` inside rescaled wraparound
+exponent `q` (encoded-integer congruence modulo `p^(b + q)`) against a heuristic
+SVD-prefix spectral-estimate target (`min_rank_sla * min(m, n)`), selecting
+the minimum bit-width scale `b_sla` satisfying the target (or falling back
+to the Goldilocks peak `b*` if `q` cannot reach the target). Because SVD prefixes
+orthogonally project rather than selecting coordinate submatrices, these scores
+are heuristic spectral estimates rather than formal Lean rank certifications.
 """
 
 from __future__ import annotations
@@ -38,7 +41,8 @@ def synthesize_layer_policy(
     eps_margin: float = 1.05,
     layer_label: str | None = None,
 ) -> dict[str, Any]:
-    """Synthesize a per-layer fixed-point bit-budget policy for `loaded`."""
+    """Synthesize a heuristic per-layer fixed-point bit-budget policy for `loaded`.
+    Uses sharp depth bound `ceil(q / b) = ((q - 1) // b) + 1` (valid for `b > 0`)."""
     if ring_bits < 1:
         raise ValueError("ring_bits (q) must be >= 1.")
     if prime < 2:

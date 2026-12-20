@@ -9,14 +9,16 @@ Formalizes the verification check `QuantizedModularCheck` for a fixed-point matr
 `Z = p^{-b} • Z_int` against target operator `Y` under simultaneous modular wraparound
 (`p^q • G_int`, unbounded norm) and continuous rescaling/rounding drift (`frobNorm L ≤ ε`):
 
-1. `certified_rank_floor_single_layer`: Unconditional rank lower bound over `ℂ` for any
-   left-invertible operator `Y` (`Yinv * Y = 1`, `frobNorm (Yinv * L) < 1`) with exact
-   stability exponent `β₁ = b / (b + q)`.
+1. `certified_rank_floor_single_layer`: Conditional rank lower bound over `ℂ` for any
+   left-invertible operator `Y` (`Yinv * Y = 1`, `frobNorm (Yinv * L) < 1`) with modular
+   coefficient `β₁ = b / (b + q)` (where `q` is the rescaled wraparound exponent and `b + q` is
+   the encoded-integer modulus exponent) minus a logarithmic norm-ratio correction term.
 2. `certified_rank_floor_identity` & `certified_rank_floor_rectangular`: Immediate specialization
-   to `Y = 1` and rectangular operators containing an invertible `d × d` submatrix.
+   to `Y = 1` (`ε < 1`) and rectangular operators containing an invertible `d × d` coordinate
+   submatrix (`rowEmb`, `colEmb`).
 3. `underconstrained_scale_rank_spoof` & `unbounded_precision_rank_collapse`: Constructive
-   proof that omitting the scale cap `b` permits rank-1 fixed-point spoofs passing the check
-   against `I_d` for arbitrarily small `ε > 0` and arbitrarily large `d`.
+   proofs that omitting a cap on `b` permits rank-1 fixed-point spoofs passing the check
+   against identity targets `I_d` (`d ≥ 2`) and `I_2` for arbitrarily small `ε > 0`.
 -/
 
 @[expose] public section
@@ -60,20 +62,23 @@ end QuantizedModularCheck
 def stabilityExponent (b q : ℕ) : ℝ :=
   (b : ℝ) / ((b : ℝ) + (q : ℝ))
 
-/-- Exact certified rank lower bound `(1 - b/(b+q)) * d - (d / ((b+q) * log₂ p)) * log₂((‖Y‖_F + ε) / √d)`. -/
+/-- Conditional single-layer rank lower bound formula
+`(1 - b/(b+q)) * d - (d / ((b+q) * log₂ p)) * log₂((‖Y‖_F + ε) / √d)`
+(positivity depends on the subtracted logarithmic correction term). -/
 def certifiedRankFloor (d p b q : ℕ) (normY ε : ℝ) : ℝ :=
   (1 - stabilityExponent b q) * (d : ℝ) -
     ((d : ℝ) / (((b : ℝ) + (q : ℝ)) * Real.logb 2 (p : ℝ))) *
       Real.logb 2 ((normY + ε) / Real.sqrt (d : ℝ))
 
 /-!
-## 2. Certified Single-Layer Rank Lower Bounds
+## 2. Conditional Single-Layer Rank Lower Bounds
 -/
 
-/-- **Single-Layer Certified Rank Floor:**
+/-- **Single-Layer Conditional Rank Floor:**
 For any `0 < d`, `Y Yinv` with `Yinv * Y = 1`, and `chk : QuantizedModularCheck Y p b q ε`
 satisfying `frobNorm (Yinv * chk.L) < 1`, the complex rank of `chk.Z` obeys
-`certifiedRankFloor d p b q (frobNorm Y) ε ≤ chk.Z.rank` independently of `‖chk.G_int‖_F`. -/
+`certifiedRankFloor d p b q (frobNorm Y) ε ≤ chk.Z.rank` independently of `‖chk.G_int‖_F`
+(with `p^q` in rescaled units and `p^{b+q}` modulo encoded integers `Z_int`). -/
 theorem certified_rank_floor_single_layer
     {d p b q : ℕ} (hd : 0 < d) (Y Yinv : Matrix (Fin d) (Fin d) ℂ)
     (hinv : Yinv * Y = 1) (ε : ℝ)
@@ -357,10 +362,11 @@ private lemma rank_submatrix_le {m n d₁ d₂ : ℕ}
   rw [hfact]
   exact (Matrix.rank_mul_le_left _ _).trans (Matrix.rank_mul_le_right _ _)
 
-/-- **Rectangular Certified Rank Floor:**
-If an arbitrary `m × n` target `Y` contains a `d × d` submatrix `Y_sub` with left inverse `Yinv`
-satisfying `frobNorm Yinv * ε < 1`, then any `chk : QuantizedModularCheck Y p b q ε` satisfies
-`certifiedRankFloor d p b q (frobNorm Y_sub) ε ≤ chk.Z.rank`. -/
+/-- **Rectangular Coordinate-Submatrix Rank Floor:**
+If an arbitrary `m × n` target `Y` contains a `d × d` coordinate submatrix
+`Y_sub = Y.submatrix rowEmb colEmb` (obtained by selecting rows and columns) with left inverse
+`Yinv` satisfying `frobNorm Yinv * ε < 1`, then any `chk : QuantizedModularCheck Y p b q ε`
+satisfies `certifiedRankFloor d p b q (frobNorm Y_sub) ε ≤ chk.Z.rank`. -/
 theorem certified_rank_floor_rectangular
     {m n d p b q : ℕ} (hd : 0 < d) (Y : Matrix (Fin m) (Fin n) ℂ)
     (rowEmb : Fin d ↪ Fin m) (colEmb : Fin d ↪ Fin n)

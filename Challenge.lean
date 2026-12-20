@@ -55,7 +55,8 @@ end QuantizedModularCheck
 def stabilityExponent (b q : ℕ) : ℝ :=
   (b : ℝ) / ((b : ℝ) + (q : ℝ))
 
-/-- Certified rank lower bound `(1 - b/(b+q)) * d - (d / ((b+q) * log₂ p)) * log₂((‖Y‖_F + ε) / √d)`. -/
+/-- Conditional single-layer rank lower bound formula
+`(1 - b/(b+q)) * d - (d / ((b+q) * log₂ p)) * log₂((‖Y‖_F + ε) / √d)`. -/
 def certifiedRankFloor (d p b q : ℕ) (normY ε : ℝ) : ℝ :=
   (1 - stabilityExponent b q) * (d : ℝ) -
     ((d : ℝ) / (((b : ℝ) + (q : ℝ)) * Real.logb 2 (p : ℝ))) *

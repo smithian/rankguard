@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """RankGuard parameter auditor and constructive low-rank spoofing witness generator.
 
-Implements the exact Lean-verified bit-budget rank lower bounds and collapse witnesses
-from `RankGuard/SingleLayerSoundness.lean` and `RankGuard/DepthDegradation.lean`.
+Implements the exact Lean 4 bit-budget rank-floor formulas and constructive collapse witnesses
+from `RankGuard/SingleLayerSoundness.lean` and `RankGuard/DepthDegradation.lean`, together with
+model-assisted heuristic SVD-prefix spectral estimates for `.safetensors` matrices. Note that in
+Lean's two-error check `Y = p^(-b) Z_int + p^q G_int + L`, `q` is the rescaled wraparound
+exponent (clearing `p^(-b)` gives encoded-integer congruence modulo `p^(b + q)`).
 """
 
 from __future__ import annotations
@@ -202,14 +205,15 @@ def depth_stability_exponent(M: int, b: int, q: int) -> float:
 
 
 def critical_depth(q: int, b: int) -> int:
-    """Critical depth horizon M* = floor(q / b)."""
+    """Conservative depth horizon `M* = floor(q / b)` (defined for `b > 0`).
+    Note the general Lean condition `(M - 1) * b < q` holds for all `M >= 1` when `b = 0`."""
     if b <= 0:
-        raise ValueError("Critical depth requires b >= 1.")
+        raise ValueError("Critical depth floor(q / b) requires b >= 1.")
     return q // b
 
 
 def is_depth_sound(M: int, b: int, q: int) -> bool:
-    """Lean soundness condition: (M - 1) * b < q (so q_eff = q - (M - 1) * b >= 1)."""
+    """Lean depth condition: `(M - 1) * b < q` (equivalently `M <= ceil(q / b)` when `b > 0`)."""
     return M >= 1 and q >= 1 and b >= 0 and (M - 1) * b < q
 
 
@@ -235,8 +239,9 @@ def certified_rank_floor_single_layer(
     q: int,
     eps: float,
 ) -> float:
-    """Exact single-layer Lean certified rank lower bound:
-    (1 - b/(b+q)) * d - (d / ((b+q) * log2(p))) * log2((||Y||_F + eps) / sqrt(d)).
+    """Exact single-layer Lean conditional rank-floor formula:
+    `(1 - b/(b+q)) * d - (d / ((b+q) * log2(p))) * log2((||Y||_F + eps) / sqrt(d))`.
+    Applies formally when `Y` has left inverse `Yinv` and `||Yinv * L||_F < 1`.
     """
     if d <= 0:
         raise ValueError("Require d >= 1.")
@@ -282,7 +287,10 @@ def certified_rank_floor_depth_m(
     mode: str = "sequential",
     composed_norm_y: float | None = None,
 ) -> DepthAuditResult:
-    """Exact depth-M Lean certified rank floor for sequential or Kronecker composition."""
+    """Evaluate the depth-M rank-floor formula for sequential or Kronecker composition.
+    Applies formally under `(M - 1) * b < q`, left-invertibility of composed `Y`, and
+    `||Yinv||_F * eps_tilde < 1`; otherwise serves as an idealized parameter estimate.
+    """
     M = len(layer_norms)
     if M == 0 or len(layer_eps) != M:
         raise ValueError("layer_norms and layer_eps must be non-empty and equal length.")
@@ -350,8 +358,11 @@ def audit_svd_profile(
     q: int,
     eps: float,
 ) -> dict:
-    """Audit a synthetic SVD profile by evaluating `certified_rank_floor_single_layer` across
-    principal prefixes `1..N` where `sigma_d > eps`, returning the tightest certified rank floor."""
+    """Compute a heuristic SVD-prefix spectral estimate by evaluating
+    `certified_rank_floor_single_layer` across principal prefixes `1..N` where `sigma_d > eps`.
+    Because orthogonal SVD projection does not preserve entrywise integrality of `Z_int`/`G_int`,
+    these numbers are heuristic spectral estimates rather than formal coordinate-submatrix bounds.
+    """
     sv = np.asarray(singular_values, dtype=np.float64)
     if sv.ndim != 1 or sv.size == 0:
         raise ValueError("singular_values must be a non-empty 1D sequence.")
@@ -761,7 +772,7 @@ def check_low_rank_surrogate(
     eps: float | None = None,
     _svd: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> dict[str, Any]:
-    """Construct optimal Eckart-Young rank-R surrogate Y_R and test Lean rank-floor rejection."""
+    """Construct optimal Eckart-Young rank-R surrogate Y_R and compare against heuristic formula estimate."""
     if _svd is None:
         U, s, Vt = np.linalg.svd(Y, full_matrices=False)
     else:
@@ -1008,10 +1019,10 @@ def print_real_layer_report(report: dict[str, Any]) -> None:
     for b_str, eq in report["quantization_errors"].items():
         print(f"  b={int(b_str):2d}: eps_quant={eq:.6e}")
 
-    print("\n--- Single-Layer Lean-Certified Rank Floors ---")
+    print("\n--- Single-Layer Heuristic Spectral Formula Estimates (q=rescaled, p^(b+q) encoded) ---")
     print(
         f"{'preset':<22} {'b':>3} {'q':>4} {'eps_src':<15} {'eps':>10} "
-        f"{'beta_1':>7} {'d*':>5} {'r_min':>6} {'ratio':>7}"
+        f"{'beta_1':>7} {'d*':>5} {'r_est':>6} {'ratio':>7}"
     )
     for r in report["single_layer_audits"]:
         print(
@@ -1020,9 +1031,9 @@ def print_real_layer_report(report: dict[str, Any]) -> None:
             f"{r['certified_int_rank']:6d} {r['retained_ratio_of_min_dim']:7.4f}"
         )
 
-    print("\n--- Depth-M Certified Rank Horizon ---")
+    print("\n--- Depth-M Heuristic Formula Horizon (idealized Yinv assumption, M*=floor(q/b) for b>0) ---")
     print(
-        f"{'preset':<22} {'M':>2} {'M*':>3} {'q_eff':>6} {'sound':>6} "
+        f"{'preset':<22} {'M':>2} {'M*':>3} {'q_eff':>6} {'cond':>6} "
         f"{'beta_M':>7} {'r_unit':>7} {'r_real':>7} {'eps_tilde':>11}"
     )
     for r in report["depth_horizon_audits"]:
@@ -1056,6 +1067,8 @@ def _write_benchmark_markdown(results: dict[str, Any], out_md_path: Path) -> Non
         "",
         "Generated automatically by `python/rankguard_cli.py --benchmark-sweep` (pure NumPy + Python stdlib HTTP `Range`, zero `torch`).",
         "",
+        "> **Methodological Note (Spectral Estimates & Exponent Convention):** In Sections 3–4 below, `q` denotes the **rescaled wraparound exponent** in `Y = p^(-b) Z_int + p^q G_int + L` (clearing `p^(-b)` yields encoded-integer congruence modulo `p^(b + q)`, e.g., `b = 8, q = 32` corresponds to a 40-bit encoded integer modulus at `p = 2`). Because Lean's `certified_rank_floor_rectangular` applies to square **coordinate submatrices** (row/column selection preserves entrywise integrality, whereas general orthogonal SVD projections do not), the SVD-prefix numbers reported here are **model-assisted spectral estimates** evaluating the `certifiedRankFloor` formula rather than formal rank certifications.",
+        "",
         "## 1. Provenance & Cryptographic Integrity",
         "",
         "| ID | Model | Tensor Key | Category | Shape | $\\min(m,n)$ | Raw Bytes | Raw SHA-256 |",
@@ -1086,9 +1099,9 @@ def _write_benchmark_markdown(results: dict[str, Any], out_md_path: Path) -> Non
 
     lines.extend([
         "",
-        "## 3. ZKML 32-Bit Ring ($p=2, q=32$): Goldilocks Scale Sweep $b^*$ vs. MPC & RNS-CKKS",
+        "## 3. Rescaled $q = 32$ ($p=2$, Encoded $2^{b+32}$): Goldilocks Estimate $b^*$ vs. $q = 64$ & $b = 40$ Estimates",
         "",
-        "| ID | $r$ | $b^*$ ($q=32$) | $r_{\\min}^*$ (`q=32`) | % of $r$ | MPC (`q=64,b=16`) | CKKS (`q=120,b=40`) | CKKS (`q=180,b=40`) | CKKS (`q=240,b=40`) |",
+        "| ID | $r$ | $b^*$ ($q=32$) | Est. $r_{\\min}^{\\mathrm{est}}$ (`q=32`) | % of $r$ | Est. (`q=64,b=16`, $2^{80}$) | Est. (`q=120,b=40`) | Est. (`q=180,b=40`) | Est. (`q=240,b=40`) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for rec in layers:
@@ -1106,7 +1119,7 @@ def _write_benchmark_markdown(results: dict[str, Any], out_md_path: Path) -> Non
 
     lines.extend([
         "",
-        "### Detailed ZKML 32-Bit Ring ($q=32$) Scale Sweep Across $b \\in \\{8, 10, 12, 14, 16, 20, 24\\}$",
+        "### Detailed Rescaled $q=32$ Heuristic Scale Sweep Across $b \\in \\{8, 10, 12, 14, 16, 20, 24\\}$",
         "",
         "| ID | `b=8` | `b=10` | `b=12` | `b=14` | `b=16` | `b=20` | `b=24` |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -1122,16 +1135,16 @@ def _write_benchmark_markdown(results: dict[str, Any], out_md_path: Path) -> Non
 
     lines.extend([
         "",
-        "## 4. Low-Rank Eckart-Young Surrogate Rejection Audit",
+        "## 4. Heuristic Low-Rank Eckart-Young Surrogate Comparison",
         "",
-        "| Layer | Config `(b, q)` | Surrogate Rank $R$ | $r_{\\min}$ | $\\Vert Y - Y_R \\Vert_F$ | $\\varepsilon = 1.05\\varepsilon_{\\mathrm{quant}}$ | Certified Rejected ($R < r_{\\min}$)? |",
+        "| Layer | Config `(b, q)` | Surrogate Rank $R$ | Est. $r_{\\min}^{\\mathrm{est}}$ | $\\Vert Y - Y_R \\Vert_F$ | $\\varepsilon = 1.05\\varepsilon_{\\mathrm{quant}}$ | Below Formula Est. ($R < r_{\\min}^{\\mathrm{est}}$)? |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for srow in results["surrogate_highlights"]:
         lines.append(
             f"| `{srow['layer_id']}` | `({srow['b']}, {srow['q']})` | `{srow['surrogate_rank']}` "
             f"| `{srow['certified_r_min']}` | `{srow['eckart_young_residual']:.3e}` | `{srow['eps']:.3e}` "
-            f"| **{'YES (Rejected)' if srow['certified_rejected'] else 'NO (Hides under floor)'}** |"
+            f"| **{'YES (Below est.)' if srow['certified_rejected'] else 'NO (Above est.)'}** |"
         )
 
     out_md_path.parent.mkdir(parents=True, exist_ok=True)

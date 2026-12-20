@@ -2,6 +2,8 @@
 
 Generated automatically by `python/rankguard_cli.py --benchmark-sweep` (pure NumPy + Python stdlib HTTP `Range`, zero `torch`).
 
+> **Methodological Note (Spectral Estimates & Exponent Convention):** In Sections 3–4 below, `q` denotes the **rescaled wraparound exponent** in `Y = p^(-b) Z_int + p^q G_int + L` (clearing `p^(-b)` yields encoded-integer congruence modulo `p^(b + q)`, e.g., `b = 8, q = 32` corresponds to a 40-bit encoded integer modulus at `p = 2`). Because Lean's `certified_rank_floor_rectangular` applies to square **coordinate submatrices** (row/column selection preserves entrywise integrality, whereas general orthogonal SVD projections do not), the SVD-prefix numbers reported here are **model-assisted spectral estimates** evaluating the `certifiedRankFloor` formula rather than formal rank certifications.
+
 ## 1. Provenance & Cryptographic Integrity
 
 | ID | Model | Tensor Key | Category | Shape | $\min(m,n)$ | Raw Bytes | Raw SHA-256 |
@@ -32,9 +34,9 @@ Generated automatically by `python/rankguard_cli.py --benchmark-sweep` (pure Num
 | `smollm2_L0_q_proj` | `135.0533` | `62.6108` | `0.6473` | `2.68e-05` | `4.65` | `1.105e+00` | `4.529e-02` | `7.539e-04` | `1.896e-07` | `0.000e+00` |
 | `smollm2_L0_k_proj` | `125.7327` | `53.7884` | `1.3040` | `4.69e-02` | `5.46` | `6.383e-01` | `2.249e-02` | `3.648e-04` | `7.509e-08` | `0.000e+00` |
 
-## 3. ZKML 32-Bit Ring ($p=2, q=32$): Goldilocks Scale Sweep $b^*$ vs. MPC & RNS-CKKS
+## 3. Rescaled $q = 32$ ($p=2$, Encoded $2^{b+32}$): Goldilocks Estimate $b^*$ vs. $q = 64$ & $b = 40$ Estimates
 
-| ID | $r$ | $b^*$ ($q=32$) | $r_{\min}^*$ (`q=32`) | % of $r$ | MPC (`q=64,b=16`) | CKKS (`q=120,b=40`) | CKKS (`q=180,b=40`) | CKKS (`q=240,b=40`) |
+| ID | $r$ | $b^*$ ($q=32$) | Est. $r_{\min}^{\mathrm{est}}$ (`q=32`) | % of $r$ | Est. (`q=64,b=16`, $2^{80}$) | Est. (`q=120,b=40`) | Est. (`q=180,b=40`) | Est. (`q=240,b=40`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `qwen_L0_q_proj` | `896` | **14** | **582** (65.0%) | 65.0% | **703** (78.5%) | 667 (74.4%) | 730 (81.5%) | 765 (85.4%) |
 | `qwen_L0_o_proj` | `896` | **16** | **612** (68.3%) | 68.3% | **719** (80.2%) | 680 (75.9%) | 739 (82.5%) | 773 (86.3%) |
@@ -47,7 +49,7 @@ Generated automatically by `python/rankguard_cli.py --benchmark-sweep` (pure Num
 | `smollm2_L0_q_proj` | `960` | **14** | **612** (63.8%) | 63.8% | **741** (77.2%) | 708 (73.8%) | 777 (80.9%) | 816 (85.0%) |
 | `smollm2_L0_k_proj` | `320` | **10** | **218** (68.1%) | 68.1% | **245** (76.6%) | 235 (73.4%) | 258 (80.6%) | 272 (85.0%) |
 
-### Detailed ZKML 32-Bit Ring ($q=32$) Scale Sweep Across $b \in \{8, 10, 12, 14, 16, 20, 24\}$
+### Detailed Rescaled $q=32$ Heuristic Scale Sweep Across $b \in \{8, 10, 12, 14, 16, 20, 24\}$
 
 | ID | `b=8` | `b=10` | `b=12` | `b=14` | `b=16` | `b=20` | `b=24` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -62,23 +64,23 @@ Generated automatically by `python/rankguard_cli.py --benchmark-sweep` (pure Num
 | `smollm2_L0_q_proj` | 250 | 468 | 591 | **612** | 596 | 552 | 513 |
 | `smollm2_L0_k_proj` | 171 | **218** | 213 | 204 | 195 | 180 | 167 |
 
-## 4. Low-Rank Eckart-Young Surrogate Rejection Audit
+## 4. Heuristic Low-Rank Eckart-Young Surrogate Comparison
 
-| Layer | Config `(b, q)` | Surrogate Rank $R$ | $r_{\min}$ | $\Vert Y - Y_R \Vert_F$ | $\varepsilon = 1.05\varepsilon_{\mathrm{quant}}$ | Certified Rejected ($R < r_{\min}$)? |
+| Layer | Config `(b, q)` | Surrogate Rank $R$ | Est. $r_{\min}^{\mathrm{est}}$ | $\Vert Y - Y_R \Vert_F$ | $\varepsilon = 1.05\varepsilon_{\mathrm{quant}}$ | Below Formula Est. ($R < r_{\min}^{\mathrm{est}}$)? |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `qwen_L0_q_proj` | `(14, 32)` | `448` | `582` | `2.284e+00` | `7.787e-03` | **YES (Rejected)** |
-| `qwen_L0_q_proj` | `(14, 32)` | `256` | `582` | `5.538e+00` | `7.787e-03` | **YES (Rejected)** |
-| `qwen_L0_q_proj` | `(16, 64)` | `256` | `703` | `5.538e+00` | `9.902e-04` | **YES (Rejected)** |
-| `qwen_L0_o_proj` | `(16, 32)` | `448` | `612` | `1.220e+00` | `1.855e-03` | **YES (Rejected)** |
-| `qwen_L0_o_proj` | `(16, 32)` | `256` | `612` | `2.749e+00` | `1.855e-03` | **YES (Rejected)** |
-| `qwen_L0_o_proj` | `(16, 64)` | `256` | `719` | `2.749e+00` | `1.855e-03` | **YES (Rejected)** |
-| `qwen_L0_o_proj` | `(8, 32)` | `64` | `33` | `6.545e+00` | `1.062e+00` | **NO (Hides under floor)** |
-| `qwen_L0_o_proj` | `(16, 32)` | `64` | `612` | `6.545e+00` | `1.855e-03` | **YES (Rejected)** |
-| `qwen_L0_k_proj` | `(10, 32)` | `64` | `92` | `2.520e+00` | `1.018e-01` | **YES (Rejected)** |
-| `qwen_L0_v_proj` | `(12, 32)` | `64` | `97` | `1.660e+00` | `2.638e-02` | **YES (Rejected)** |
-| `qwen_L0_mlp_up` | `(10, 32)` | `448` | `667` | `2.103e+01` | `6.246e-01` | **YES (Rejected)** |
-| `qwen_L0_mlp_down` | `(10, 32)` | `448` | `655` | `2.112e+01` | `6.248e-01` | **YES (Rejected)** |
-| `qwen_L12_q_proj` | `(14, 32)` | `448` | `618` | `3.409e+00` | `1.109e-02` | **YES (Rejected)** |
-| `qwen_L23_q_proj` | `(16, 32)` | `448` | `604` | `2.573e+00` | `1.669e-03` | **YES (Rejected)** |
-| `smollm2_L0_q_proj` | `(14, 32)` | `480` | `612` | `6.553e+00` | `6.292e-03` | **YES (Rejected)** |
-| `smollm2_L0_k_proj` | `(10, 32)` | `160` | `218` | `9.309e+00` | `1.464e-01` | **YES (Rejected)** |
+| `qwen_L0_q_proj` | `(14, 32)` | `448` | `582` | `2.284e+00` | `7.787e-03` | **YES (Below est.)** |
+| `qwen_L0_q_proj` | `(14, 32)` | `256` | `582` | `5.538e+00` | `7.787e-03` | **YES (Below est.)** |
+| `qwen_L0_q_proj` | `(16, 64)` | `256` | `703` | `5.538e+00` | `9.902e-04` | **YES (Below est.)** |
+| `qwen_L0_o_proj` | `(16, 32)` | `448` | `612` | `1.220e+00` | `1.855e-03` | **YES (Below est.)** |
+| `qwen_L0_o_proj` | `(16, 32)` | `256` | `612` | `2.749e+00` | `1.855e-03` | **YES (Below est.)** |
+| `qwen_L0_o_proj` | `(16, 64)` | `256` | `719` | `2.749e+00` | `1.855e-03` | **YES (Below est.)** |
+| `qwen_L0_o_proj` | `(8, 32)` | `64` | `33` | `6.545e+00` | `1.062e+00` | **NO (Above est.)** |
+| `qwen_L0_o_proj` | `(16, 32)` | `64` | `612` | `6.545e+00` | `1.855e-03` | **YES (Below est.)** |
+| `qwen_L0_k_proj` | `(10, 32)` | `64` | `92` | `2.520e+00` | `1.018e-01` | **YES (Below est.)** |
+| `qwen_L0_v_proj` | `(12, 32)` | `64` | `97` | `1.660e+00` | `2.638e-02` | **YES (Below est.)** |
+| `qwen_L0_mlp_up` | `(10, 32)` | `448` | `667` | `2.103e+01` | `6.246e-01` | **YES (Below est.)** |
+| `qwen_L0_mlp_down` | `(10, 32)` | `448` | `655` | `2.112e+01` | `6.248e-01` | **YES (Below est.)** |
+| `qwen_L12_q_proj` | `(14, 32)` | `448` | `618` | `3.409e+00` | `1.109e-02` | **YES (Below est.)** |
+| `qwen_L23_q_proj` | `(16, 32)` | `448` | `604` | `2.573e+00` | `1.669e-03` | **YES (Below est.)** |
+| `smollm2_L0_q_proj` | `(14, 32)` | `480` | `612` | `6.553e+00` | `6.292e-03` | **YES (Below est.)** |
+| `smollm2_L0_k_proj` | `(10, 32)` | `160` | `218` | `9.309e+00` | `1.464e-01` | **YES (Below est.)** |

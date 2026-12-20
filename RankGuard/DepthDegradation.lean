@@ -13,12 +13,15 @@ and continuous rescaling/rounding drift (`frobNorm L_i ≤ ε_i`) without interm
    two-error decomposition across depth `M` (`(M - 1) * b < q`), with composed residual error
    bounded purely in terms of `frobNorm (Y_i)` and `ε_i` (completely independent of `‖G_int‖_F`),
    effective precision `M * b`, and degraded modulus exponent `q - (M - 1) * b`.
-2. `depth_M_matmul_certified_rank_floor` & `depth_M_kronecker_certified_rank_floor`: Unconditional
-   rank lower bounds with depth-`M` leakage ratio `(M * b) / (b + q)`.
-3. `critical_depth_collapse_witness` & `critical_depth_zero_rank_spoof`: Tightness of the
-   horizon `(M - 1) * b < q`: as soon as `q ≤ (M - 1) * b`, modular cross-terms lose integrality
-   (when `q < (M - 1) * b`) and an `M`-layer network with `L = 0` and full-rank product `I_d`
-   collapses to composed `Z`-product rank `0`.
+2. `depth_M_matmul_certified_rank_floor` & `depth_M_kronecker_certified_rank_floor`: Conditional
+   rank lower bounds with depth-`M` modular coefficient `(M * b) / (b + q)` (minus a logarithmic
+   norm-ratio correction) under `(M - 1) * b < q`, left-invertibility of the composed target,
+   and `frobNorm Yinv * ε_M < 1`.
+3. `critical_depth_collapse_witness` & `critical_depth_zero_rank_spoof`: Tightness of
+   `(M - 1) * b < q` in this common-scale prime-power model: once `q ≤ (M - 1) * b`
+   (`1 ≤ b`, `1 ≤ q`, `2 ≤ M`), `1 × 1` cross-terms lose integrality when `q < (M - 1) * b`,
+   and zero-rank composed products can occur for some noiseless (`L = 0`) sequences whose target
+   product is `I_d`, limiting uniform rank lower bounds beyond `(M - 1) * b < q`.
 -/
 
 @[expose] public section
@@ -609,8 +612,8 @@ theorem kronecker_two_error_expansion {d p b q : ℕ}
     rw [hZ_eq, hcombZ, hprevZ]
     rfl
 
-/-- **Depth-`M` Kronecker Certified Rank Floor:**
-If `(M - 1) * b < q` and `(kronPow Y M)` has left inverse `Yinv` with
+/-- **Depth-`M` Kronecker Conditional Rank Floor:**
+If `(M - 1) * b < q`, `(kronPow Y M)` has left inverse `Yinv`, and
 `frobNorm Yinv * ((frobNorm Y + ε)^M - frobNorm Y^M) < 1`, then `(kronPow chk.Z M).rank`
 obeys the degraded depth-`M` lower bound on dimension `d ^ M`. -/
 theorem depth_M_kronecker_certified_rank_floor

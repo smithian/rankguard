@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Static depth-barrier linter for mixed-scale RNS-CKKS and Ring-MPC pipelines.
+"""Static depth-barrier linter for mixed-scale encrypted/modular pipelines.
 
-Generalizes RankGuard/DepthDegradation.lean's uniform `(M - 1) * b < q`
-condition to heterogeneous scale schedules `(b_1, ..., b_M)` between
-bootstrapping / range-cleaning barriers:
+Provides a heuristic mixed-precision generalization of RankGuard/DepthDegradation.lean's
+uniform `(M - 1) * b < q` condition to heterogeneous scale schedules `(b_1, ..., b_M)`
+between bootstrapping / range-cleaning barriers (in rescaled wraparound units `q`):
 
     q_eff = q - (sum(active_scales) - min(active_scales))
 
-Whenever `q_eff >= 1`, modular rank soundness holds (`SOUND`). Whenever
-`q_eff <= 0`, cross-terms lose modulo-p integrality and rank-0 collapse
-becomes algebraically possible (`CRITICAL: RANK-0 COLLAPSE POSSIBLE`).
+Whenever `q_eff >= 1`, the common-scale effective modulus criterion remains positive (`SOUND`,
+noting that full rank lower bounds also require composed-target invertibility, `‖Yinv‖_F ε_M < 1`,
+and a positive formula value after logarithmic norm-ratio correction). Whenever `q_eff <= 0`,
+uniform rank guarantees no longer hold (`CRITICAL: RANK-0 COLLAPSE POSSIBLE`).
 """
 
 from __future__ import annotations

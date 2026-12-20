@@ -149,17 +149,17 @@ Noiseless rank-$0$ spoof & \lean{critical\_\br depth\_\br zero\_\br rank\_\br sp
 \subsection{Adelic SNF Valuation Geometry and Frobenius Algebra}
 Table~\ref{tab:lean_map} aligns every construct in this paper with its verified declaration in \code{RankGuard/}. \code{RankGuard/SNFValuation.lean} builds two complementary tools without importing any external Lean repository beyond Mathlib4~\cite{mathlib2020}:
 
-First, \lean{SNFCertificate} packages a rectangular unimodular factorization $P M Q = \lean{snfDiag}\,d$ over $\Z$ ($P \in \mathrm{GL}_m(\Z)$, $Q \in \mathrm{GL}_n(\Z)$, $d_0 \mid \dots \mid d_{r-1}$). For any prime $p$ dividing $\lean{snfProduct}\,d = \prod_i d_i$ (the finite set \lean{activePrimes}), \lean{snfValuation} records $v_p(d_i)$, \lean{bruhatTitsSpan} records $v_p(d_{r-1}) - v_p(d_0)$, and \lean{localDeficit} measures the spectral rank gap $\delta_p(M) = \log_2 r - \log_2(\sum_{i=0}^{r-1} p^{-v_p(d_i)}) \ge 0$. Using Cauchy--Schwarz and Hadamard's determinant inequality on integer $r\times r$ minors, \lean{adelic\_\br matrix\_\br product\_\br inequality} proves that for any integer factorization $M = U V$ with left/right sizes $m \times r$ and $r \times n$,
+First, \lean{SNFCertificate} packages a rectangular unimodular factorization $P M Q = \lean{snfDiag}\,d$ over $\Z$ ($P \in \mathrm{GL}_m(\Z)$, $Q \in \mathrm{GL}_n(\Z)$, $d_0 \mid \dots \mid d_{r-1}$). For any prime $p$ dividing $\lean{snfProduct}\,d = \prod_i d_i$ (the finite set \lean{activePrimes}), \lean{snfValuation} records $v_p(d_i)$, \lean{bruhatTitsSpan} records $v_p(d_{r-1}) - v_p(d_0)$, and \lean{localDeficit} measures $\delta_p(M) = \log_2 r - \log_2(\sum_{i=0}^{r-1} p^{-v_p(d_i)}) \ge 0$. Inverting $P$ and $Q$ yields $M = U\,\mathrm{diag}(d)\,V$, whose invertible $r \times r$ minor $M_{I,J}$ obeys Hadamard's Gram--Schmidt inequality (\code{hadamard\_ineq}) and weighted AM--GM on squared row norms; thus \lean{adelic\_\br matrix\_\br product\_\br inequality} proves
 {\small
 \begin{align*}
-  \frac{\mlean{frobeniusNormSq}\,U \cdot \mlean{frobeniusNormSq}\,V}{r^2}
-  &\ge \left(\frac{\mlean{snfProduct}\,d}{r}\right)^{2/r}, \\
-  \sum_{p \in S} \delta_p(M) &\ge 0,
+  0 &\le \sum_{p \in \mlean{activePrimes}\,d} \delta_p(M)
+  \le \frac{\log_2(\mlean{snfProduct}\,d)}{r} \\
+  &\le \log_2\!\left(\sqrt{\frac{\mlean{frobeniusNormSq}\,M}{r}}\right),
 \end{align*}
 }
 with strict positivity (\lean{localDeficit\_\br pos\_\br of\_\br bruhatTitsSpan\_\br pos}) whenever $\lean{bruhatTitsSpan}\,d\,p > 0$.
 
-Second, \lean{frobNorm} is defined polymorphically over finite index types $[\mathrm{Fintype}\,\iota]\,[\mathrm{Fintype}\,\kappa]$ as $\fnorm{A} = \sqrt{\sum_{i,j}\norm{A_{ij}}^2}$. This lets \lean{frobNorm\_\br reindex\_\br eq}, \lean{frobNorm\_\br kronecker\_\br eq}, \lean{frobNorm\_\br mul\_\br le}, and \lean{frobNorm\_\br submatrix\_\br le} interoperate seamlessly across standard matrices, submatrices, product indices $\mathrm{Fin}\,m_1 \times \mathrm{Fin}\,m_2$, and flattened Kronecker spaces $\mathrm{Fin}\,(d^M)$. Most critically for modular rank bounds, PID module structure on $\Z^d$ provides unimodular row annihilation:
+Second, \lean{frobNorm} is defined polymorphically over finite index types $[\mathrm{Fintype}\,\iota]\,[\mathrm{Fintype}\,\kappa]$ as $\fnorm{A} = \sqrt{\sum_{i,j}\norm{A_{ij}}^2}$. This lets \lean{frobNorm\_\br reindex\_\br eq}, \lean{frobNorm\_\br kronecker\_\br eq}, \lean{frobNorm\_\br mul\_\br le}, and \lean{frobNorm\_\br submatrix\_\br le} interoperate seamlessly across standard matrices, submatrices, product indices $\mathrm{Fin}\,m_1 \times \mathrm{Fin}\,m_2$, and flattened Kronecker spaces $\mathrm{Fin}\,(d^M)$. Most critically for modular rank bounds, PID Smith Normal Form on the row-annihilating kernel over $\Z^d$ provides unimodular row elimination:
 
 \begin{lemma}[Lean 4: \lean{int\_\br matrix\_\br unimodular\_\br annihilate\_\br rows}]
 \label{lem:annihilate}
@@ -167,7 +167,7 @@ Given $A_{\mathrm{int}} \in \Z^{d \times d}$ with complex rank $r = \operatornam
 \end{lemma}
 
 \begin{proof}[Proof structure in Lean 4]
-Map $A_{\mathrm{int}}^\top$ over $\Q$ to pick a maximal linearly independent subset $U \subseteq \mathrm{Fin}\,d$ of $|U| = r$ rows in $\Z^d$ generating a full-rank rational row space, construct a rational right inverse $R_\Q$ on $U$, and apply Mathlib's PID basis / Smith structure over $\Z$ to the kernel/image submodule inside $\Z^d$ (`Module.Free`, `Submodule.IsFree`). This produces $P \in \mathrm{GL}_d(\Z)$ whose complementary $d - r$ coordinates vanish identically on every column of $A_{\mathrm{int}}$. Casting $P$ and $P_{\mathrm{inv}}$ via \code{Int.castRingHom} $\C$ preserves $P_\C P_{\mathrm{inv},\C} = I_d$, forcing $\det P_\C \ne 0$ and $|\det P_\C| = 1$.
+Apply Mathlib's PID Smith Normal Form (\code{Submodule.smithNormalForm}) to the kernel $N = \ker(A_{\mathrm{int}}^\top\text{.mulVecLin}) \subseteq \Z^d$ relative to the standard basis $b_0$. This yields an adapted unimodular basis $b_M$ giving $P, P_{\mathrm{inv}} \in \Z^{d \times d}$ with $P P_{\mathrm{inv}} = I_d$, together with $m$ nonzero invariant factors on row indices $F_{\mathrm{set}} = \mathrm{range}(\code{snf.f})$ whose rows in $P A_{\mathrm{int}}$ vanish identically. On the complementary $d - m$ rows $U_{\mathrm{set}} = \mathrm{Fin}\,d \setminus F_{\mathrm{set}}$, clearing rational denominators shows that any vector in $\ker(B_\Q^\top)$ lifts via $b_M$ to an element of $N$ vanishing off $\mathrm{range}(\code{snf.f})$ and hence must be zero; thus $B_\Q$ admits a rational right inverse $R_\Q$ ($B_\Q R_\Q = I_{d-m}$), embedding over $\C$ gives $d - m \le \operatorname{rank}(P_\C A_\C) \le r$, and choosing a subset $Z_{\mathrm{rows}} \subseteq F_{\mathrm{set}}$ of size $d - r \le m$ completes the construction.
 \end{proof}
 
 \section{Single-Layer Soundness vs.\ Scale Spoofing}
@@ -195,7 +195,7 @@ For all $d > 0$ and $B \in \C^{d \times d}$,
 \end{lemma}
 
 \begin{proof}[Proof structure in Lean 4]
-Set $H = B^\dagger B$, which is Hermitian positive semidefinite (\code{Matrix.IsHermitian.posSemidef}). By the spectral theorem (\code{Matrix.IsHermitian.spectral\_theorem}), $H$ admits real eigenvalues $\lambda_0, \dots, \lambda_{d-1} \ge 0$ satisfying $\prod_{i=0}^{d-1} \lambda_i = \det H = \norm{\det B}^2$ and $\sum_{i=0}^{d-1} \lambda_i = \operatorname{tr}(B^\dagger B) = \fnorm{B}^2$. Mathlib's weighted AM--GM inequality (\code{Real.geom\_mean\_le\_arith\_mean\_weighted}) with weights $w_i = 1/d$ gives
+Set $H = B^\dagger B$, which is Hermitian with nonnegative eigenvalues (\code{Matrix.isHermitian\_conjTranspose\_mul\_self}, \code{Matrix.eigenvalues\_conjTranspose\_mul\_self\_nonneg}). Using its determinant and trace eigenvalue identities (\code{det\_eq\_prod\_eigenvalues} and \code{trace\_eq\_sum\_eigenvalues}), $H$ admits real eigenvalues $\lambda_0, \dots, \lambda_{d-1} \ge 0$ satisfying $\prod_{i=0}^{d-1} \lambda_i = \det H = \norm{\det B}^2$ and $\sum_{i=0}^{d-1} \lambda_i = \operatorname{tr}(B^\dagger B) = \fnorm{B}^2$. Mathlib's weighted AM--GM inequality (\code{Real.geom\_mean\_le\_arith\_mean\_weighted}) with weights $w_i = 1/d$ gives
 \[
   \left(\norm{\det B}^2\right)^{1/d} = \left(\prod_{i=0}^{d-1} \lambda_i\right)^{1/d} \le \frac{1}{d}\sum_{i=0}^{d-1} \lambda_i = \frac{\fnorm{B}^2}{d}.
 \]
@@ -260,7 +260,7 @@ For any $d \ge 2$, prime $p \ge 2$, modulus $q \ge 1$, and error tolerance $\var
 \end{theorem}
 
 \begin{proof}[Construction in Lean 4]
-Set $(\code{Z\_int})_{ij} = p^{b + k(j-i)}$ for $i \le j$ and $p^{b - k(i-j)}$ for $j < i$. Multiplying by $p^{-b}$ yields the exact outer product $Z_{ij} = p^{-ki} p^{kj}$ of rank~$\le 1$ (and $\ge 1$ via its $(0,0)$ entry $Z_{00} = 1$). On $i = j$, $Z_{ii} = 1$ matches $I_d$ exactly. For $i < j$, $k(j - i) \ge k \ge q$, so setting $(\code{G\_int})_{ij} = -p^{k(j-i)-q}$ makes $Z_{ij} + p^q G_{ij} = 0$. For $j < i$, $L_{ij} = -p^{-k(i-j)}$ cancels $Z_{ij}$ while $\fnorm{L} \le \sqrt{d^2 p^{-2k}} = d p^{-k} < d / m < \varepsilon$.
+Set $(\code{Z\_int})_{ij} = p^{b + k(j-i)}$ for $i \le j$ and $p^{b - k(i-j)}$ for $j < i$. Multiplying by $p^{-b}$ yields the exact outer product $Z_{ij} = p^{-ki} p^{kj}$ of rank~$\le 1$ (and $\ge 1$ via its $(0,0)$ entry $Z_{00} = 1$). On $i = j$, $Z_{ii} = 1$ matches $I_d$ exactly. For $i < j$, $k(j - i) \ge k \ge q$, so setting $(\code{G\_int})_{ij} = -p^{k(j-i)-q}$ makes $Z_{ij} + p^q G_{ij} = 0$. For $j < i$, $L_{ij} = -p^{-k(i-j)}$ cancels $Z_{ij}$ while $\fnorm{L} \le \sqrt{d^2 p^{-2k}} = d p^{-k} \le \varepsilon$ (since $p^k > k \ge m > d / \varepsilon$ gives $p^{-k} \le \varepsilon / d$).
 \end{proof}
 
 Running \code{rankguard\_cli.py --demo-table} on $I_3$ ($p=2, q=8, \varepsilon=0.01$) produces an exact rational witness with $b_{\mathrm{spoof}} = 20$, $\operatorname{rank}(Z_{\mathrm{spoof}}) = 1$, and $\fnorm{L} = 1.381 \times 10^{-3} \le 0.01$. Dropping fixed-point integrality altogether ($b \to \infty$) triggers \lean{unbounded\_\br precision\_\br rank\_\br collapse}: in dimension $2 \times 2$, $Z = \left(\begin{smallmatrix} 1 & M p^q \\ (M p^q)^{-1} & 1 \end{smallmatrix}\right)$ and $G_{\mathrm{int}} = \left(\begin{smallmatrix} 0 & -M \\ 0 & 0 \end{smallmatrix}\right)$ with $M > 1/\varepsilon$ approximate $I_2$ within $\fnorm{L} = (M p^q)^{-1} < \varepsilon$ at exact rank~$1$.
@@ -330,17 +330,20 @@ In general, the expansion condition in Theorems~\ref{thm:matmul_exp}--\ref{thm:d
 \end{equation}
 while $M^* = \lfloor q/b \rfloor$ ($b > 0$) serves as a conservative integer ceiling leaving a full $b$-bit margin ($q - Mb \ge 0$). Table~\ref{tab:depth_demo} illustrates the formula behavior under idealized identity-target assumptions from \code{rankguard\_cli.py --demo-table}: when $b \mid q$ (rescaled $q=64, b=16 \implies M^*=4$; rescaled $q=120, b=40 \implies M^*=3$), $\lceil q/b \rceil = \lfloor q/b \rfloor$ and the formula drops to~$0$ at $M = M^* + 1$; when $b \nmid q$ ($q=180, b=40$), $\lfloor q/b \rfloor = 4$ is conservative while depth $M = 5 = \lceil 180/40 \rceil$ retains $q_{\mathrm{eff}} = 20 \ge 1$.
 
-Two Lean~4 theorems show why no uniform nontrivial lower bound holds across arbitrary sequences once $q \le (M-1)b$:
-\begin{enumerate}[leftmargin=1.25em, itemsep=2pt]
-  \item \textbf{Integrality Failure (\lean{critical\_\br depth\_\br collapse\_\br witness}):} When $q < (M-1)b$ ($b, q \ge 1, M \ge 2$), the $1\times 1$ modular cross-term $G_0 \cdot Z_{\mathrm{tail}} = p^{q - (M-1)b}$ lies strictly in $(0, 1)$, so $\neg \exists k \in \Z,\, k = G_0 Z_{\mathrm{tail}}$.
-  \item \textbf{Noiseless Rank-$0$ Counterexample (\lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof}):} When $q \le (M-1)b$ ($b, q \ge 1, M \ge 2$), zero-rank composed products can occur even with zero continuous noise ($L = 0$): for \emph{every} $d \ge 1$, there exist $M$ layers $\code{chk}_i : \lean{QuantizedModularCheck}\,(Y_i)\,p\,b\,q\,0$ such that
-  \begin{align*}
-    \mlean{matProd}\,M\,Y &= I_d && (\text{rank } d), \\
-    \mlean{matProd}\,M\,(\lambda i \mapsto (\mlean{chk}_i).\mlean{Z}) &= 0 && (\text{rank } 0).
-  \end{align*}
-\end{enumerate}
+First, when $q < (M-1)b$ ($b, q \ge 1, M \ge 2$), \lean{critical\_\br depth\_\br collapse\_\br witness} shows that the $1\times 1$ modular cross-term $G_0 \cdot Z_{\mathrm{tail}} = p^{q - (M-1)b}$ lies strictly in $(0, 1)$, so $\neg \exists k \in \Z,\, k = G_0 Z_{\mathrm{tail}}$. More decisively, at the exact boundary $q \le (M-1)b$, zero-rank composed products occur even at $L = 0$:
 
-The proof decomposes $q = \sum_{j=0}^{M-2} e_j$ with $0 \le e_j \le b$ (`exists\_bounded\_sum\_eq`), sets layer $0$ to $Y_0 = p^q I_d$ with $\code{Z\_int}_0 = 0, \code{G\_int}_0 = I_d, L_0 = 0$, and sets layer $j+1$ to $Y_{j+1} = p^{-e_j} I_d$ with $\code{Z\_int}_{j+1} = p^{b - e_j} I_d, \code{G\_int}_{j+1} = 0, L_{j+1} = 0$. Concretely, in \code{--demo-table} for RNS-CKKS ($b=40, q=120, M=4 > M^*=3$), setting $Y_0 = 2^{120} I_4$ ($Z_0=0, G_0=I_4$) and $Y_{1,2,3} = 2^{-40} I_4$ reproduces $I_4$ identically with $L=0$ while collapsing $\prod_i Z_i$ to rank~$0$.
+\begin{theorem}[Lean 4: \lean{critical\_\br depth\_\br zero\_\br rank\_\br spoof}]
+\label{thm:collapse}
+For all $d \ge 1$, prime $p \ge 2$, $q \ge 1$, $b \ge 1$, and $M \ge 2$ with $q \le (M-1)b$, there exist layers $Y : \mathrm{Fin}\,M \to \C^{d \times d}$ and noiseless witnesses $\code{chk}_i : \lean{QuantizedModularCheck}\,(Y_i)\,p\,b\,q\,0$ such that
+\begin{align*}
+  \mlean{matProd}\,M\,Y &= I_d && (\text{rank } d), \\
+  \mlean{matProd}\,M\,(\lambda i \mapsto (\mlean{chk}_i).\mlean{Z}) &= 0 && (\text{rank } 0).
+\end{align*}
+\end{theorem}
+
+\begin{proof}[Construction in Lean 4]
+Write $M = n + 1$ ($q \le nb$) and apply \code{exists\_bounded\_sum\_eq} to decompose $q = \sum_{j=0}^{n-1} e_j$ with $0 \le e_j \le b$. Set layer~$0$ to $Y_0 = p^q I_d$ with $\code{Z\_int}_0 = 0$, $\code{G\_int}_0 = I_d$, $L_0 = 0$, and layer $j+1$ to $Y_{j+1} = p^{-e_j} I_d$ with $\code{Z\_int}_{j+1} = p^{b - e_j} I_d$, $\code{G\_int}_{j+1} = 0$, $L_{j+1} = 0$. Concretely, in \code{--demo-table} for RNS-CKKS ($b=40, q=120, M=4 > M^*=3$), setting $Y_0 = 2^{120} I_4$ ($Z_0=0, G_0=I_4$) and $Y_{1,2,3} = 2^{-40} I_4$ reproduces $I_4$ identically with $L=0$ while collapsing $\prod_i Z_i$ to rank~$0$.
+\end{proof}
 
 \begin{table}[t]
 \centering
@@ -403,7 +406,7 @@ $d$ & Preset & $b$ & $q$ (rescaled) & $\beta_1$ & $d^*$ & Est.\ $r_{\min}$ & Rat
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:synth_zkml} isolates why keeping $b \ll q$ reduces modular leakage $\beta_1 = b/(b+q)$ when fractional scaling $b > 0$ is needed (with encoded-integer congruence modulo $2^{b+q}$ rather than $2^q$). Note also how the Bruhat--Tits SNF machinery in \code{RankGuard/SNFValuation.lean} complements modular rank analysis: whereas \lean{certified\_\br rank\_\br floor\_\br single\_\br layer} bounds $\operatorname{rank}(Z)$ under wraparound $p^q G_{\mathrm{int}}$, \lean{adelic\_\br matrix\_\br product\_\br inequality} bounds integer-factorization Frobenius energy when $Z_{\mathrm{int}}$ itself is further factored as $U V$.
+Table~\ref{tab:synth_zkml} isolates why keeping $b \ll q$ reduces modular leakage $\beta_1 = b/(b+q)$ when fractional scaling $b > 0$ is needed (with encoded-integer congruence modulo $2^{b+q}$ rather than $2^q$). Note also how the Bruhat--Tits SNF machinery in \code{RankGuard/SNFValuation.lean} complements modular rank analysis: whereas \lean{certified\_\br rank\_\br floor\_\br single\_\br layer} bounds $\operatorname{rank}(Z)$ under wraparound $p^q G_{\mathrm{int}}$, \lean{adelic\_\br matrix\_\br product\_\br inequality} bounds the sum of prime-adic local rank deficits $\sum_p \delta_p(M)$ via the Smith invariant product $\log_2(\mlean{snfProduct}\,d)/r$ and Frobenius energy $\log_2\sqrt{\mlean{frobeniusNormSq}\,M / r}$ for any integer matrix $M$ equipped with an \lean{SNFCertificate}.
 
 \begin{table}[t]
 \centering
@@ -429,7 +432,7 @@ CKKS ($q{=}240$) & $2$ & $40$ & $240$ & Uniform bound stops at $M^* = 6$ \\
 \label{sec:empirical}
 
 \subsection{Pure-NumPy HTTP Range Audit Setup}
-To measure RankGuard on real open-weight Transformer layers without introducing heavy ML runtimes, we extended \code{python/fetch\_open\_weight\_layer.py} and \code{python/rankguard\_cli.py} with a dependency-light `.safetensors` decoder (pure NumPy + Python stdlib HTTP \code{Range}). Decoding \code{BF16} weights into IEEE~754 \code{float64} via bit-exact uint16-to-float32 shifts, we fetched $10$ un-sharded Apache-2.0 weight tensors spanning two independent model families, three structural shapes (square attention, rectangular GQA, rectangular SwiGLU MLP), and early/mid/late depths:
+To measure RankGuard on real open-weight Transformer layers without introducing heavy ML runtimes, we extended \code{python/fetch\_open\_weight\_layer.py} and \code{python/rankguard\_cli.py} with a dependency-light \code{.safetensors} decoder (pure NumPy + Python stdlib HTTP \code{Range}). Decoding \code{BF16} weights into IEEE~754 \code{float64} via bit-exact uint16-to-float32 shifts, we fetched $10$ un-sharded Apache-2.0 weight tensors spanning two independent model families, three structural shapes (square attention, rectangular GQA, rectangular SwiGLU MLP), and early/mid/late depths:
 \begin{itemize}[leftmargin=1.25em, itemsep=2pt]
   \item \textbf{\code{Qwen/Qwen2.5-0.5B-Instruct} ($8$ layers):} \code{L0.q\_proj} ($896 \times 896$), \code{L0.o\_proj} ($896 \times 896$), \code{L0.k\_proj} ($128 \times 896$), \code{L0.v\_proj} ($128 \times 896$), \code{L0.mlp.up\_proj} ($4864 \times 896$), \code{L0.mlp.down\_proj} ($896 \times 4864$), \code{L12.q\_proj} ($896 \times 896$), and \code{L23.q\_proj} ($896 \times 896$).
   \item \textbf{\code{HuggingFaceTB/SmolLM2-360M-Instruct} ($2$ layers):} \code{L0.q\_proj} ($960 \times 960$) and \code{L0.k\_proj} ($320 \times 960$).
