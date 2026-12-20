@@ -4,21 +4,25 @@ version: "v0.4"
 project:
   name: "RankGuard: Bit-Budget Rank Soundness and Depth-Collapse Barriers for Quantized Modular Linear Algebra"
   description: >-
-    Machine-checked Lean 4.37.0 (Mathlib4) formalization establishing bit-budget rank lower
-    bounds and tight depth-collapse barriers for fixed-point matrices Z = p^(-b) * Z_int evaluated
-    against complex target operators Y under simultaneous unbounded prime-power modular wraparound
-    p^q * G_int (G_int integral with no Frobenius bound) and bounded continuous rescaling/rounding
-    drift L (frobNorm L <= eps). Combining PID unimodular Smith Normal Form row annihilation over Z
-    with Hermitian B^H * B eigenvalue AM-GM determinant bounds, we prove an unconditional single-layer
-    rank floor certifiedRankFloor with modular leakage beta_1 = b / (b + q), demonstrating that purely
-    local O(mn) entrywise precision checks plus bounded Frobenius drift serve as a sound proxy for
-    global O(n^3) operator rank. Conversely, leaving scale exponent b uncapped admits explicit
-    rank-1 spoofs matching I_d for arbitrarily small eps > 0. Across depth-M sequential compositions
-    matProd M Y without intermediate range-cleaning, an unbounded-G-safe two-error expansion proves
-    the single-layer floor extends with linear leakage beta_M = (M * b) / (b + q) whenever
-    (M - 1) * b < q, while at or beyond q <= (M - 1) * b an explicit noiseless (L = 0) construction
-    reproduces I_d whose composed Z-product collapses identically to rank 0. Includes a joint
-    non-vacuity witness for the single-layer and depth-2 hypotheses on I_2 (p = 2, b = 8, q = 32).
+    Machine-checked Lean 4.37.0 (Mathlib4) formalization establishing conditional matrix rank
+    lower bounds and constructive rank-collapse witnesses for fixed-point matrices Z = p^(-b) * Z_int
+    evaluated against complex target matrices Y under the two-error decomposition
+    Y = p^(-b) * Z_int + p^q * G_int + L with frobNorm L <= eps and no upper bound on frobNorm G_int.
+    Here q is the rescaled wraparound exponent; clearing p^(-b) yields p^b (Y - L) - Z_int = p^(b + q) G_int,
+    so the congruence on encoded integers Z_int holds modulo p^(b + q). Under left-invertibility
+    Yinv * Y = 1 and strict residual bound frobNorm (Yinv * L) < 1, unimodular Smith Normal Form row
+    annihilation over Z and Hermitian B^H * B eigenvalue AM-GM determinant bounds yield a single-layer
+    rank lower bound certifiedRankFloor with modular leakage coefficient beta_1 = b / (b + q)
+    minus a logarithmic norm-ratio correction term. Conversely, when scale exponent b is uncapped,
+    explicit rank-1 fixed-point matrices pass QuantizedModularCheck against identity targets I_d (d >= 2)
+    for arbitrarily small eps > 0. Across depth-M sequential compositions matProd M Y, an
+    unbounded-G-safe two-error expansion preserves the lower bound with coefficient beta_M = (M * b) / (b + q)
+    whenever (M - 1) * b < q (equivalently M <= ceil(q / b) when b > 0; at b = 0 it holds for all M >= 1),
+    a left inverse Yinv of matProd M Y exists, and frobNorm Yinv * eps_M < 1; positivity of the
+    resulting bound also depends on the logarithmic correction term. Whenever q <= (M - 1) * b
+    (1 <= b, 1 <= q, 2 <= M), zero-rank composed products can occur for some noiseless (L = 0)
+    sequences whose target product is I_d, limiting any uniform rank lower bound beyond (M - 1) * b < q.
+    Includes a joint non-vacuity witness on I_2 at p = 2, b = 8, q = 32 (encoded-integer modulus 2^40), eps = 0.
   authors:
     - "Ian W. Smith"
   responsible_maintainers:
@@ -59,7 +63,7 @@ sources:
     id: "SAC 2018 (doi:10.1007/978-3-030-10970-7_16)"
     type: "paper"
     relationship: "background"
-    note: "RNS-CKKS modulus chain rescaling parameters (e.g., q in {120, 180, 240}, b = 40)."
+    note: "RNS-CKKS modulus chain rescaling parameters motivating depth-budget analysis."
   - title: "ABY3: A Mixed Protocol Framework for Machine Learning"
     authors:
       - "Payman Mohassel"
@@ -108,10 +112,11 @@ classification:
 
 status:
   scope: >-
-    Complete Lean 4.37.0 formalization covering single-layer certified rank lower bounds (square
-    left-invertible and rectangular singular-subspace variants), constructive rank-1 scale spoofing,
-    depth-M sequential and Kronecker unbounded-G-safe two-error expansions, depth-M certified rank
-    floors for (M - 1) * b < q, and noiseless rank-0 collapse barriers for q <= (M - 1) * b.
+    Complete Lean 4.37.0 formalization covering single-layer conditional rank lower bounds (square
+    left-invertible and rectangular coordinate-submatrix variants selecting rows and columns),
+    constructive rank-1 spoofs targeting identity matrices I_d, depth-M sequential and Kronecker
+    unbounded-G-safe two-error expansions, depth-M conditional rank lower bounds for (M - 1) * b < q,
+    and zero-rank composed-product counterexamples for q <= (M - 1) * b.
   sorry_count: 0
   sorry_in_definitions: 0
   axioms:
@@ -124,31 +129,31 @@ status:
       sorry_count: 0
       axioms: ["propext", "Classical.choice", "Quot.sound"]
       comparator_config: "comparator.json"
-      note: "Proved in RankGuard/SingleLayerSoundness.lean and exported by Solution.lean."
+      note: "Proved in RankGuard/SingleLayerSoundness.lean under Yinv * Y = 1 and frobNorm (Yinv * L) < 1; exported by Solution.lean."
     - declaration: "RankGuard.underconstrained_scale_rank_spoof"
       file: "Solution.lean"
       sorry_count: 0
       axioms: ["propext", "Classical.choice", "Quot.sound"]
       comparator_config: "comparator.json"
-      note: "Proved in RankGuard/SingleLayerSoundness.lean and exported by Solution.lean."
+      note: "Proved in RankGuard/SingleLayerSoundness.lean for identity targets I_d (d >= 2); exported by Solution.lean."
     - declaration: "RankGuard.depth_M_certified_rank_floor"
       file: "Solution.lean"
       sorry_count: 0
       axioms: ["propext", "Classical.choice", "Quot.sound"]
       comparator_config: "comparator.json"
-      note: "Discharged from RankGuard.depth_M_matmul_certified_rank_floor in RankGuard/DepthDegradation.lean."
+      note: "Discharged from RankGuard.depth_M_matmul_certified_rank_floor in RankGuard/DepthDegradation.lean under (M - 1) * b < q, left inverse Yinv of matProd M Y, and frobNorm Yinv * eps_M < 1."
     - declaration: "RankGuard.critical_depth_rank_zero_collapse"
       file: "Solution.lean"
       sorry_count: 0
       axioms: ["propext", "Classical.choice", "Quot.sound"]
       comparator_config: "comparator.json"
-      note: "Discharged from RankGuard.critical_depth_zero_rank_spoof in RankGuard/DepthDegradation.lean."
+      note: "Discharged from RankGuard.critical_depth_zero_rank_spoof in RankGuard/DepthDegradation.lean for q <= (M - 1) * b (1 <= b, 1 <= q, 2 <= M)."
     - declaration: "RankGuard.nonvacuity_single_layer_and_depth"
       file: "Solution.lean"
       sorry_count: 0
       axioms: ["propext", "Classical.choice", "Quot.sound"]
       comparator_config: "comparator.json"
-      note: "Proved directly in Solution.lean using RankGuard.SingleLayerSoundness and RankGuard.DepthDegradation."
+      note: "Proved directly in Solution.lean on I_2 at p = 2, b = 8, q = 32 (encoded-integer modulus 2^40), eps = 0."
 
 automation:
   methods:
@@ -175,8 +180,14 @@ fidelity:
     (certified_rank_floor_rectangular, unbounded_precision_rank_collapse), and
     RankGuard/DepthDegradation.lean (depth_M_kronecker_certified_rank_floor,
     critical_depth_collapse_witness) are proved with 0 sorrys in the library modules and can be
-    inspected directly alongside Solution.lean. Note: all complex norms use Frobenius norm frobNorm
-    rather than spectral operator norm to preserve submultiplicativity and Kronecker isometry uniformly.
+    inspected directly alongside Solution.lean. Key modeling conventions: (1) certified_rank_floor_rectangular
+    applies to square coordinate submatrices obtained by selecting rows and columns; general orthogonal SVD
+    projections do not preserve entrywise integrality of Z_int and G_int, so empirical SVD-prefix scores in
+    docs/ and python/ are heuristic spectral estimates rather than formal lower bounds; (2) q is the rescaled
+    wraparound exponent (clearing p^(-b) gives encoded-integer congruence modulus p^(b+q)); (3) depth
+    formulas involving ceil(q / b) or floor(q / b) apply only for b > 0, whereas the general Lean condition
+    (M - 1) * b < q also holds cleanly at b = 0 for all M >= 1; (4) all complex norms use Frobenius norm
+    frobNorm rather than spectral operator norm.
 
 review:
   status: "self-assessed"
@@ -190,28 +201,28 @@ review:
 alignment:
   namespace: "RankGuard"
   statements:
-    - source: "Theorem 3.2 (Single-layer certified rank floor)"
+    - source: "Theorem 3.2 (Single-layer conditional rank lower bound)"
       lean: "certified_rank_floor_single_layer"
       module: "Solution"
       status: "proved"
-      note: "Proved in RankGuard.SingleLayerSoundness, re-exported via Solution; compared in comparator.json."
-    - source: "Theorem 3.3 (Underconstrained scale rank-1 spoof)"
+      note: "Proved in RankGuard.SingleLayerSoundness under Yinv * Y = 1 and frobNorm (Yinv * L) < 1; re-exported via Solution."
+    - source: "Theorem 3.3 (Underconstrained scale rank-1 spoof on identity targets)"
       lean: "underconstrained_scale_rank_spoof"
       module: "Solution"
       status: "proved"
-      note: "Proved in RankGuard.SingleLayerSoundness, re-exported via Solution; compared in comparator.json."
-    - source: "Theorem 4.3 (Depth-M sequential certified rank floor)"
+      note: "Proved in RankGuard.SingleLayerSoundness for identity targets I_d (d >= 2); re-exported via Solution."
+    - source: "Theorem 4.3 (Depth-M sequential conditional rank lower bound)"
       lean: "depth_M_certified_rank_floor"
       module: "Solution"
       status: "proved"
-      note: "Discharged in Solution from RankGuard.depth_M_matmul_certified_rank_floor (RankGuard.DepthDegradation)."
-    - source: "Theorem 4.4 (Critical depth rank-0 collapse barrier)"
+      note: "Discharged in Solution from RankGuard.depth_M_matmul_certified_rank_floor (RankGuard.DepthDegradation) under (M - 1) * b < q, left inverse Yinv of matProd M Y, and frobNorm Yinv * eps_M < 1."
+    - source: "Theorem 4.4 (Critical depth rank-0 collapse counterexample)"
       lean: "critical_depth_rank_zero_collapse"
       module: "Solution"
       status: "proved"
-      note: "Discharged in Solution from RankGuard.critical_depth_zero_rank_spoof (RankGuard.DepthDegradation)."
+      note: "Discharged in Solution from RankGuard.critical_depth_zero_rank_spoof (RankGuard.DepthDegradation) for q <= (M - 1) * b (b, q >= 1, M >= 2)."
     - source: "Joint single-layer and depth-2 non-vacuity witness"
       lean: "nonvacuity_single_layer_and_depth"
       module: "Solution"
       status: "proved"
-      note: "Proved in Solution on I_2 over p = 2, b = 8, q = 32, eps = 0."
+      note: "Proved in Solution on I_2 at p = 2, b = 8, q = 32 (encoded-integer modulus 2^40), eps = 0."

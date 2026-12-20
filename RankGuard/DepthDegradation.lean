@@ -715,8 +715,9 @@ private lemma exists_bounded_sum_eq :
 For ANY dimension `1 ≤ d`, prime `p`, `1 ≤ q`, `1 ≤ b`, and depth `M ≥ 2` at or beyond the
 critical horizon `q ≤ (M - 1) * b`, there exist `M` layers with **zero continuous noise (`L = 0`)**
 whose composed target product equals `I_d` (rank `d`) while `matProd M (fun i => (chk i).Z) = 0`
-(**exact rank `0`**). Proves intermediate range-cleaning / bootstrapping every `≤ ⌊q / b⌋` steps
-is algebraically necessary. -/
+the quantized product `matProd M (fun i => (chk i).Z) = 0` (**exact rank `0`**). Demonstrates
+that zero-rank composed products can occur for some noiseless sequences in this common-scale
+prime-power model whenever `q ≤ (M - 1) * b`, limiting any uniform rank lower bound beyond `(M - 1) * b < q`. -/
 theorem critical_depth_zero_rank_spoof
     {d p b q M : ℕ} (_hd : 1 ≤ d) (hp : Nat.Prime p) (hq : 1 ≤ q) (_hb : 1 ≤ b) (hM : 2 ≤ M)
     (hcrit : q ≤ (M - 1) * b) :
